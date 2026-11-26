@@ -5,7 +5,7 @@ Stages never pass ORM rows or raw dicts to each other, only these pydantic model
 """
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Self
 
@@ -128,13 +128,17 @@ class FilingStatus(StrEnum):
     FAILED = "FAILED"  # gave up after MAX_ATTEMPTS; manual reset puts it back to DISCOVERED
     SKIPPED = "SKIPPED"  # not a transcript / irrelevant announcement
     AUDIO_ONLY = "AUDIO_ONLY"  # only an audio/video recording link, no transcript text (yet)
-    DUPLICATE = "DUPLICATE"  # same document as `duplicate_of_id` (e.g. its NSE/BSE twin)
+    DUPLICATE = "DUPLICATE"  # same document as `canonical_id` (e.g. its NSE/BSE twin)
+    SUPERSEDED = "SUPERSEDED"  # older upload replaced by a newer one on the same exchange
 
 
 # Statuses the pipeline still works on. Failures can only be recorded against these.
 ACTIVE_STATUSES = frozenset(
     {FilingStatus.DISCOVERED, FilingStatus.DOWNLOADED, FilingStatus.EXTRACTED}
 )
+
+# A filing points at a canonical filing (`canonical_id`) exactly when it is in one of these.
+NON_CANONICAL_STATUSES = frozenset({FilingStatus.DUPLICATE, FilingStatus.SUPERSEDED})
 
 # From every active stage a filing may still turn out to be irrelevant, audio-only or a
 # duplicate, because we sometimes only learn that late: a duplicate can be spotted by
@@ -150,13 +154,18 @@ _LATE_OUTCOMES = frozenset(
 
 ALLOWED_TRANSITIONS: dict[FilingStatus, frozenset[FilingStatus]] = {
     FilingStatus.DISCOVERED: frozenset({FilingStatus.DOWNLOADED}) | _LATE_OUTCOMES,
-    FilingStatus.DOWNLOADED: frozenset({FilingStatus.EXTRACTED}) | _LATE_OUTCOMES,
-    FilingStatus.EXTRACTED: frozenset({FilingStatus.SUMMARIZED}) | _LATE_OUTCOMES,
-    FilingStatus.SUMMARIZED: frozenset(),
+    # SUPERSEDED needs the quarter, so it is only possible once a PDF exists (from DOWNLOADED on).
+    FilingStatus.DOWNLOADED: frozenset({FilingStatus.EXTRACTED, FilingStatus.SUPERSEDED})
+    | _LATE_OUTCOMES,
+    FilingStatus.EXTRACTED: frozenset({FilingStatus.SUMMARIZED, FilingStatus.SUPERSEDED})
+    | _LATE_OUTCOMES,
+    # A corrected re-upload can arrive after the old version was summarised; the new one wins.
+    FilingStatus.SUMMARIZED: frozenset({FilingStatus.SUPERSEDED}),
     FilingStatus.FAILED: frozenset({FilingStatus.DISCOVERED}),  # manual reset / requeue
     FilingStatus.SKIPPED: frozenset(),
     FilingStatus.AUDIO_ONLY: frozenset(),
     FilingStatus.DUPLICATE: frozenset(),
+    FilingStatus.SUPERSEDED: frozenset(),
 }
 
 
@@ -228,21 +237,26 @@ class Filing(DiscoveredFiling):
     # Consecutive failed tries at the *current* stage; reset to 0 whenever the status moves on.
     attempts: int
     last_error: str | None
-    # Set when status is DUPLICATE: the canonical filing this one is a copy of, and why.
-    duplicate_of_id: int | None
-    duplicate_reason: str | None
+    # Set when status is DUPLICATE or SUPERSEDED: the canonical filing that represents this
+    # transcript (always the canonical one itself, never a chain).
+    canonical_id: int | None
+    # Why the filing is in its current status, when that isn't obvious: duplicate/superseded
+    # evidence, or why an "extracted" PDF turned out not to be a transcript.
+    status_reason: str | None
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
 
 
 class FilingSource(BaseModel):
-    """One place a transcript was published. A canonical filing lists itself + its duplicates."""
+    """One place a transcript was published: the canonical filing, its duplicates, and older
+    uploads it superseded. Summaries list all of them."""
 
     filing_id: int
     exchange: Exchange
     exchange_announcement_id: str
     attachment_url: str | None
     announced_at: UtcTimestamp
+    status: FilingStatus
     is_canonical: bool
 
 
@@ -265,19 +279,69 @@ class Document(BaseModel):
 
 class ExtractionMethod(StrEnum):
     TEXT_LAYER = "text_layer"  # PDF had real text
-    OCR = "ocr"  # scanned pages, text recovered with Tesseract
-    MIXED = "mixed"  # some pages of each
+    OCR = "ocr"  # little/no text layer, so pages were rendered and read with Tesseract
+
+
+class SpeakerRole(StrEnum):
+    MODERATOR = "moderator"  # conference-call operator / host
+    MANAGEMENT = "management"  # company representatives
+    ANALYST = "analyst"  # questioners: analysts, investors, journalists on media calls
+    UNKNOWN = "unknown"
+
+
+class Turn(BaseModel):
+    """One uninterrupted stretch of speech. `text` is the speaker's words, unchanged."""
+
+    speaker: str
+    role: SpeakerRole
+    organization: str | None = None  # analyst's firm / journalist's outlet, when known
+    text: str
+
+
+class CallDateSource(StrEnum):
+    TEXT = "text"  # stated in the transcript
+    ANNOUNCEMENT_DATE = "announcement_date"  # not found; the exchange filing date is used
+
+
+class QuarterSource(StrEnum):
+    TEXT = "text"  # stated in the transcript ("Q2 FY27", "quarter ended September 30, 2026")
+    CALL_DATE = "call_date"  # inferred: the last fiscal quarter that ended before the call
+    ANNOUNCEMENT_DATE = "announcement_date"  # inferred the same way from the filing date
+
+
+class TranscriptMetadata(BaseModel):
+    company_name: str | None = None
+    call_date: date | None = None
+    call_date_source: CallDateSource | None = None
+    fiscal_year: int | None = None  # Indian FY named by its end year: FY2027 = Apr 2026-Mar 2027
+    fiscal_quarter: int | None = Field(default=None, ge=1, le=4)
+    quarter_source: QuarterSource | None = None
+
+    @property
+    def quarter_label(self) -> str | None:
+        """'Q2 FY27', or None if the quarter is unknown."""
+        if self.fiscal_year is None or self.fiscal_quarter is None:
+            return None
+        return f"Q{self.fiscal_quarter} FY{self.fiscal_year % 100:02d}"
 
 
 class ExtractedTranscript(BaseModel):
-    """Placeholder output of the extract stage; per-page detail and warnings come in that phase."""
+    """Output of the extract stage: clean text split into speaker turns, plus metadata.
 
-    model_config = ConfigDict(from_attributes=True)
+    Cleaning removes layout noise only (headers, footers, page numbers, broken line wraps);
+    the words themselves are never rewritten.
+    """
 
-    filing_id: int
-    text: str
+    filing_id: int | None = None  # None when extracting a loose PDF from the CLI
+    metadata: TranscriptMetadata
+    # Cover letter, title page, participants list, disclaimer: everything before the first turn.
+    front_matter: str
+    text: str  # the full clean text: front matter + body
+    turns: list[Turn]
     page_count: int = Field(ge=0)
+    char_count: int = Field(ge=0)
     method: ExtractionMethod
+    warnings: list[str] = Field(default_factory=list)
     extracted_at: UtcTimestamp = Field(default_factory=utcnow)
 
 

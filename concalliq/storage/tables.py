@@ -1,9 +1,20 @@
 """SQLAlchemy ORM tables. Only the storage package imports these; stages use concalliq.models."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -84,14 +95,15 @@ class FilingRow(Base):
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
-    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("filings.id"), index=True)
-    duplicate_reason: Mapped[str | None] = mapped_column(Text)
+    # Set for DUPLICATE / SUPERSEDED filings: the canonical filing for this transcript.
+    canonical_id: Mapped[int | None] = mapped_column(ForeignKey("filings.id"), index=True)
+    status_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class DocumentRow(Base):
-    """The downloaded PDF for a filing, plus its extracted text once the extract stage has run."""
+    """The downloaded PDF for a filing."""
 
     __tablename__ = "documents"
 
@@ -103,13 +115,30 @@ class DocumentRow(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     downloaded_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
-    # Filled in by the extract stage; NULL until then.
-    text: Mapped[str | None] = mapped_column(Text)
-    page_count: Mapped[int | None] = mapped_column(Integer)
-    extraction_method: Mapped[ExtractionMethod | None] = mapped_column(
+
+class TranscriptRow(Base):
+    """What the extract stage made of a filing's PDF."""
+
+    __tablename__ = "transcripts"
+    # The extract stage asks "is there already a transcript of this company for this quarter?"
+    __table_args__ = (Index("ix_transcripts_quarter", "fiscal_year", "fiscal_quarter"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    filing_id: Mapped[int] = mapped_column(ForeignKey("filings.id"), unique=True)
+    fiscal_year: Mapped[int | None] = mapped_column(Integer)
+    fiscal_quarter: Mapped[int | None] = mapped_column(Integer)
+    call_date: Mapped[date | None] = mapped_column(Date)
+    method: Mapped[ExtractionMethod] = mapped_column(
         Enum(ExtractionMethod, native_enum=False, length=20)
     )
-    extracted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    page_count: Mapped[int] = mapped_column(Integer)
+    char_count: Mapped[int] = mapped_column(Integer)
+    # data/text/<company>/<quarter>.txt relative to DATA_DIR; NULL if no file was written
+    # (e.g. the PDF turned out not to be a transcript, or it was a duplicate).
+    text_path: Mapped[str | None] = mapped_column(Text)
+    # The full ExtractedTranscript (text, turns, warnings, ...) as JSON.
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    extracted_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class SummaryRow(Base):

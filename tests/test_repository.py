@@ -9,14 +9,12 @@ from concalliq.models import (
     ConcallSummary,
     Document,
     Exchange,
-    ExtractedTranscript,
-    ExtractionMethod,
     Filing,
     FilingStatus,
     InvalidTransitionError,
 )
 from concalliq.storage import NotFoundError, Repository
-from tests.factories import IST, make_company, make_discovered_filing
+from tests.factories import IST, make_company, make_discovered_filing, make_transcript
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -67,7 +65,7 @@ async def test_add_filing_starts_as_discovered(repo: Repository, company: Compan
     assert filing.status is FilingStatus.DISCOVERED
     assert filing.attempts == 0
     assert filing.last_error is None
-    assert filing.duplicate_of_id is None
+    assert filing.canonical_id is None
     assert await repo.get_filing(filing.id) == filing
 
 
@@ -257,8 +255,8 @@ async def test_mark_duplicate_sets_status_pointer_and_reason(
     duplicate = await repo.mark_duplicate(bse.id, canonical_id=nse.id, reason="identical PDF")
 
     assert duplicate.status is FilingStatus.DUPLICATE
-    assert duplicate.duplicate_of_id == nse.id
-    assert duplicate.duplicate_reason == "identical PDF"
+    assert duplicate.canonical_id == nse.id
+    assert duplicate.status_reason == "identical PDF"
 
 
 async def test_canonical_filing_exposes_duplicate_as_alternate_source(
@@ -305,8 +303,9 @@ async def test_duplicate_pointer_rules(repo: Repository, company: Company) -> No
         make_discovered_filing(company.id, exchange_announcement_id="ANN-3")
     )
     assert third is not None
-    with pytest.raises(ValueError, match="itself a duplicate"):  # no chains: point at canonical
-        await repo.mark_duplicate(third.id, canonical_id=bse.id, reason="x")
+    # Pointing at a duplicate follows it to the canonical filing: no chains.
+    marked = await repo.mark_duplicate(third.id, canonical_id=bse.id, reason="x")
+    assert marked.canonical_id == nse.id
 
 
 async def test_duplicate_is_terminal(repo: Repository, company: Company) -> None:
@@ -417,18 +416,14 @@ async def test_same_pdf_bytes_for_two_filings_is_rejected(
         )
 
 
-async def test_redownload_replaces_document_and_clears_old_text(
+async def test_redownload_replaces_document_and_clears_old_transcript(
     repo: Repository, company: Company
 ) -> None:
     filing_id = await _filing_id(repo, company)
     await repo.save_document(
         Document(filing_id=filing_id, path="a.pdf", sha256=SHA_A, size_bytes=1)
     )
-    await repo.save_transcript(
-        ExtractedTranscript(
-            filing_id=filing_id, text="old", page_count=1, method=ExtractionMethod.TEXT_LAYER
-        )
-    )
+    await repo.save_transcript(make_transcript(filing_id))
 
     await repo.save_document(
         Document(filing_id=filing_id, path="b.pdf", sha256=SHA_B, size_bytes=2)
@@ -436,31 +431,140 @@ async def test_redownload_replaces_document_and_clears_old_text(
 
     doc = await repo.get_document(filing_id)
     assert doc is not None and doc.sha256 == SHA_B
-    assert await repo.get_transcript(filing_id) is None
+    assert await repo.get_transcript(filing_id) is None  # stale: belonged to the old PDF
 
 
-async def test_transcript_round_trip(repo: Repository, company: Company) -> None:
+async def test_transcript_round_trip_and_replace(repo: Repository, company: Company) -> None:
     filing_id = await _filing_id(repo, company)
     await repo.save_document(
         Document(filing_id=filing_id, path="a.pdf", sha256=SHA_A, size_bytes=1)
     )
-    transcript = ExtractedTranscript(
-        filing_id=filing_id, text="Good evening...", page_count=32, method=ExtractionMethod.MIXED
-    )
+    transcript = make_transcript(filing_id)
 
-    await repo.save_transcript(transcript)
-
+    await repo.save_transcript(transcript, text_path="text/INFY/FY27-Q2.txt")
     assert await repo.get_transcript(filing_id) == transcript
+    assert await repo.get_transcript_path(filing_id) == "text/INFY/FY27-Q2.txt"
+
+    replaced = make_transcript(filing_id, page_count=21)
+    await repo.save_transcript(replaced)
+    assert await repo.get_transcript(filing_id) == replaced
+    assert await repo.get_transcript_path(filing_id) is None
 
 
 async def test_transcript_needs_a_document(repo: Repository, company: Company) -> None:
     filing_id = await _filing_id(repo, company)
-    transcript = ExtractedTranscript(
-        filing_id=filing_id, text="x", page_count=1, method=ExtractionMethod.OCR
+    with pytest.raises(NotFoundError):
+        await repo.save_transcript(make_transcript(filing_id))
+    with pytest.raises(ValueError, match="stored filings"):
+        await repo.save_transcript(make_transcript(None))
+
+
+async def _extracted(
+    repo: Repository,
+    company: Company,
+    announcement_id: str,
+    *,
+    sha: str,
+    quarter: int = 2,
+    exchange: Exchange = Exchange.NSE,
+) -> Filing:
+    """A filing that went all the way to EXTRACTED for the given fiscal quarter of FY27."""
+    assert company.id is not None
+    filing = await repo.add_filing(
+        make_discovered_filing(
+            company.id, exchange=exchange, exchange_announcement_id=announcement_id
+        )
+    )
+    assert filing is not None
+    await repo.transition(filing.id, FilingStatus.DOWNLOADED)
+    await repo.save_document(
+        Document(filing_id=filing.id, path=f"{announcement_id}.pdf", sha256=sha, size_bytes=1)
+    )
+    metadata = make_transcript().metadata.model_copy(update={"fiscal_quarter": quarter})
+    await repo.save_transcript(make_transcript(filing.id, metadata=metadata))
+    return await repo.transition(filing.id, FilingStatus.EXTRACTED)
+
+
+async def test_list_quarter_canonicals(repo: Repository, company: Company) -> None:
+    q2 = await _extracted(repo, company, "q2", sha=SHA_A, quarter=2)
+    await _extracted(repo, company, "q3", sha=SHA_B, quarter=3)
+    assert company.id is not None
+
+    assert [f.id for f in await repo.list_quarter_canonicals(company.id, 2027, 2)] == [q2.id]
+    assert await repo.list_quarter_canonicals(company.id, 2027, 4) == []
+
+
+async def test_mark_superseded_makes_newer_canonical_and_repoints_copies(
+    repo: Repository, company: Company
+) -> None:
+    old = await _extracted(repo, company, "old", sha=SHA_A)
+    assert company.id is not None
+    bse_copy = await repo.add_filing(
+        make_discovered_filing(company.id, exchange=Exchange.BSE, exchange_announcement_id="b")
+    )
+    assert bse_copy is not None
+    await repo.mark_duplicate(bse_copy.id, canonical_id=old.id, reason="same call")
+    new = await _extracted(repo, company, "new", sha=SHA_B)
+
+    superseded = await repo.mark_superseded(old.id, newer_id=new.id, reason="corrected upload")
+
+    assert (superseded.status, superseded.canonical_id) == (FilingStatus.SUPERSEDED, new.id)
+    assert superseded.status_reason == "corrected upload"
+    reloaded_copy = await repo.get_filing(bse_copy.id)
+    assert reloaded_copy is not None and reloaded_copy.canonical_id == new.id  # re-pointed
+    sources = await repo.get_sources(new.id)
+    assert [(s.filing_id, s.is_canonical, s.status) for s in sources] == [
+        (new.id, True, FilingStatus.EXTRACTED),  # the canonical filing first,
+        (old.id, False, FilingStatus.SUPERSEDED),  # then everything pointing at it, oldest first
+        (bse_copy.id, False, FilingStatus.DUPLICATE),
+    ]
+    assert [f.id for f in await repo.list_quarter_canonicals(company.id, 2027, 2)] == [new.id]
+
+
+async def test_superseded_rules(repo: Repository, company: Company) -> None:
+    a = await _extracted(repo, company, "a", sha=SHA_A)
+    b = await _extracted(repo, company, "b", sha=SHA_B)
+    with pytest.raises(ValueError, match="itself"):
+        await repo.mark_superseded(a.id, newer_id=a.id, reason="x")
+    await repo.mark_superseded(a.id, newer_id=b.id, reason="x")
+    assert company.id is not None
+    c = await repo.add_filing(make_discovered_filing(company.id, exchange_announcement_id="c"))
+    assert c is not None
+    await repo.transition(c.id, FilingStatus.DOWNLOADED)
+    with pytest.raises(ValueError, match="can't be canonical"):
+        await repo.mark_superseded(c.id, newer_id=a.id, reason="x")  # a is no longer canonical
+    with pytest.raises(ValueError, match="mark_superseded"):
+        await repo.transition(c.id, FilingStatus.SUPERSEDED)
+
+
+async def test_summarized_filing_can_still_be_superseded(
+    repo: Repository, company: Company
+) -> None:
+    a = await _extracted(repo, company, "a", sha=SHA_A)
+    await repo.transition(a.id, FilingStatus.SUMMARIZED)
+    b = await _extracted(repo, company, "b", sha=SHA_B)
+    superseded = await repo.mark_superseded(a.id, newer_id=b.id, reason="corrected upload")
+    assert superseded.status is FilingStatus.SUPERSEDED
+
+
+async def test_mark_failed_gives_up_immediately(repo: Repository, company: Company) -> None:
+    filing_id = await _filing_id(repo, company)
+    await repo.transition(filing_id, FilingStatus.DOWNLOADED)
+
+    failed = await repo.mark_failed(filing_id, "install tesseract")
+
+    assert (failed.status, failed.attempts, failed.last_error) == (
+        FilingStatus.FAILED,
+        1,
+        "install tesseract",
     )
 
-    with pytest.raises(NotFoundError):
-        await repo.save_transcript(transcript)
+
+async def test_transition_can_record_a_reason(repo: Repository, company: Company) -> None:
+    filing_id = await _filing_id(repo, company)
+    await repo.transition(filing_id, FilingStatus.DOWNLOADED)
+    skipped = await repo.transition(filing_id, FilingStatus.SKIPPED, reason="cover letter")
+    assert skipped.status_reason == "cover letter"
 
 
 # ---------------------------------------------------------------------- summaries

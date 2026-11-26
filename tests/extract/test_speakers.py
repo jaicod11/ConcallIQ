@@ -1,0 +1,243 @@
+"""Speaker turn parsing on clean paragraphs: the label styles seen in real transcripts."""
+
+import pytest
+
+from concalliq.extract.speakers import (
+    UNKNOWN_SPEAKER,
+    parse_label,
+    parse_participants,
+    split_turns,
+)
+from concalliq.models import SpeakerRole
+
+M, MGMT, A, U = (
+    SpeakerRole.MODERATOR,
+    SpeakerRole.MANAGEMENT,
+    SpeakerRole.ANALYST,
+    SpeakerRole.UNKNOWN,
+)
+
+
+def summary(paragraphs: list[str], company: str | None = "Acme Industries Limited"):
+    split = split_turns(paragraphs, company_name=company)
+    return [(t.speaker, t.role, t.organization, t.text) for t in split.turns]
+
+
+def test_colon_labels_on_their_own_line_and_inline() -> None:
+    turns = summary(
+        [
+            "Moderator:",
+            "Ladies and gentlemen, welcome. I now hand over to Mr. Ravi Kumar, CFO.",
+            "Ravi Kumar: Thank you. Revenue grew 8%.",
+            "Margins improved too.",
+        ]
+    )
+    assert [(speaker, text) for speaker, _, _, text in turns] == [
+        ("Moderator", "Ladies and gentlemen, welcome. I now hand over to Mr. Ravi Kumar, CFO."),
+        ("Ravi Kumar", "Thank you. Revenue grew 8%.\n\nMargins improved too."),
+    ]
+
+
+def test_without_any_announced_question_a_mentioned_speaker_stays_unknown() -> None:
+    """Being named in the opening only counts once we can see where Q&A starts (an analyst
+    could be thanked by name too), so with no Q&A at all the role stays unknown."""
+    turns = summary(["Moderator: I now hand over to Mr. Ravi Kumar.", "Ravi Kumar: Thank you."])
+    assert turns[1][:2] == ("Ravi Kumar", U)
+
+
+def test_names_alone_on_a_line_with_participants_list() -> None:
+    """Infosys style: no colons; the participants list says who is who."""
+    turns = summary(
+        [
+            "CORPORATE PARTICIPANTS:",
+            "Salil Parekh",
+            "Chief Executive Officer and Managing Director",
+            "Rishi Basu",
+            "Head - Corporate Communications",
+            "JOURNALISTS",
+            "Meghna Sen",
+            "CNBC-TV18",
+            "Rishi Basu",
+            "A very good evening, everyone. With me is Salil Parekh.",
+            "Salil Parekh",
+            "Thanks, Rishi.",
+            "Meghna Sen",
+            "My question is on guidance.",
+        ],
+        company="Infosys Ltd",
+    )
+    assert [(s, r, o) for s, r, o, _ in turns] == [
+        ("Rishi Basu", MGMT, None),
+        ("Salil Parekh", MGMT, None),
+        ("Meghna Sen", A, "CNBC-TV18"),
+    ]
+    assert turns[2][3] == "My question is on guidance."
+
+
+def test_all_caps_management_list_with_inline_heading() -> None:
+    """HDFC Bank style: 'MANAGEMENT: MR. X – TITLE – COMPANY', entries running together."""
+    participants, ranges = parse_participants(
+        [
+            "Q2 FY27 Earnings Conference Call",
+            "MANAGEMENT: MR. SASHIDHAR JAGDISHAN – MANAGING DIRECTOR AND CHIEF EXECUTIVE OFFICER – "
+            "HDFC BANK LIMITED MR. ANUP BAGCHI – ADDITIONAL DIRECTOR – HDFC BANK LIMITED",
+            "MR. KAIZAD BHARUCHA – DEPUTY MANAGING DIRECTOR – HDFC BANK LIMITED",
+            "Moderator:",
+        ]
+    )
+    assert [(p.name, p.role) for p in participants] == [
+        ("Sashidhar Jagdishan", MGMT),
+        ("Anup Bagchi", MGMT),
+        ("Kaizad Bharucha", MGMT),
+    ]
+    assert ranges == [range(1, 3)]
+
+
+def test_analyst_firm_from_label_and_from_moderator_introduction() -> None:
+    turns = summary(
+        [
+            "Moderator: The first question is from the line of Priya Shah from Example "
+            "Securities. Please go ahead.",
+            "Priya Shah: What drove margins?",
+            "Ravi Kumar: Input costs eased.",
+            "Moderator: The next question is from Arjun Mehta of Bank of America.",
+            "Arjun Mehta: Thanks. One more on capex.",
+            "Neha Gupta – Sample Capital: Can I squeeze in one?",
+            "Ravi Kumar: Sure.",
+        ]
+    )
+    roles = {speaker: (role, org) for speaker, role, org, _ in turns}
+    assert roles["Priya Shah"] == (A, "Example Securities")
+    assert roles["Arjun Mehta"] == (A, "Bank of America")
+    assert roles["Neha Gupta"] == (A, "Sample Capital")
+    assert roles["Moderator"] == (M, None)
+
+
+def test_opening_speakers_are_management_when_there_is_no_list() -> None:
+    """TCS style: no participants list, but the opening names the team before Q&A starts."""
+    turns = summary(
+        [
+            "Moderator: Welcome. I now hand over to Ms. Nehal Shah, Head of Investor Relations.",
+            "Nehal Shah: We have with us today Mr. K Krithivasan, CEO.",
+            "K Krithivasan: Thank you, Nehal. Revenue grew.",
+            "Moderator: The first question is from the line of Kumar Rakesh from BNP Paribas.",
+            "Kumar Rakesh: Congratulations. On deal wins?",
+            "K Krithivasan: Deal wins were strong.",
+        ]
+    )
+    roles = {speaker: role for speaker, role, _, _ in turns}
+    assert roles == {"Moderator": M, "Nehal Shah": MGMT, "K Krithivasan": MGMT, "Kumar Rakesh": A}
+
+
+def test_cover_letter_and_title_become_front_matter() -> None:
+    split = split_turns(
+        [
+            "Dear Sir/Madam,",
+            "Sub: Transcript of the earnings call",
+            "Registered Office: Mumbai",
+            "Acme Industries Limited Q2 FY27 Earnings Call",
+            "Moderator: Good day and welcome.",
+            "Ravi Kumar: Thank you. Revenue grew. Over to Ravi Kumar.",
+        ],
+        company_name="Acme Industries Limited",
+    )
+    assert split.front_matter[0] == "Dear Sir/Madam,"
+    assert len(split.front_matter) == 4
+    assert [t.speaker for t in split.turns] == ["Moderator", "Ravi Kumar"]
+
+
+def test_unknown_format_degrades_to_one_unknown_turn() -> None:
+    split = split_turns(["Some text without any speaker labels.", "More text here."])
+    assert [(t.speaker, t.role) for t in split.turns] == [(UNKNOWN_SPEAKER, U)]
+    assert split.turns[0].text == "Some text without any speaker labels.\n\nMore text here."
+    assert split.front_matter == []
+
+
+@pytest.mark.parametrize(
+    "paragraphs",
+    [
+        [],
+        [""],
+        [":", "::", ": : :"],
+        ["Moderator:"],
+        ["\u0000� weird \x07 bytes"],
+        ["A" * 5000],
+        ["Revenue: grew 8%", "Margin: up"],  # label-shaped but not people
+    ],
+)
+def test_garbage_never_crashes(paragraphs: list[str]) -> None:
+    split = split_turns(paragraphs, company_name=None)
+    assert isinstance(split.turns, list)
+
+
+def test_company_name_on_a_title_page_is_not_a_speaker() -> None:
+    turns = summary(
+        [
+            "Moderator: Welcome to the media call.",
+            "Ravi Kumar: Thanks. Ravi Kumar here.",
+            "Acme Industries Limited",
+            "Earnings call with analysts",
+            "Acme Industries Limited",
+            "Moderator: Welcome to the analyst call.",
+        ]
+    )
+    assert "Acme Industries Limited" not in {speaker for speaker, *_ in turns}
+
+
+@pytest.mark.parametrize(
+    ("raw", "speaker", "organization"),
+    [
+        ("Mr. Ankur Rudra – JP Morgan", "Ankur Rudra", "JP Morgan"),
+        ("Ankur Rudra (JP Morgan)", "Ankur Rudra", "JP Morgan"),
+        ("K Krithivasan", "K Krithivasan", None),
+        ("Moderator", "Moderator", None),
+    ],
+)
+def test_parse_label(raw: str, speaker: str, organization: str | None) -> None:
+    label = parse_label(raw)
+    assert label is not None
+    assert (label.speaker, label.organization) == (speaker, organization)
+
+
+@pytest.mark.parametrize("raw", ["Sub", "Registered Office", "revenue grew", "Q2 FY27 Results", ""])
+def test_parse_label_rejects_non_names(raw: str) -> None:
+    assert parse_label(raw) is None
+
+
+def test_name_dash_designation_lines_as_labels() -> None:
+    """Bharti Airtel style: 'Name – Designation, Company' or 'Name – Moderator' on its own line."""
+    turns = summary(
+        [
+            "CORPORATE PARTICIPANTS",
+            "Mr. Shashwat Sharma",
+            "Managing Director and Chief Executive Officer (Airtel India), Bharti Airtel Limited",
+            "Vaidehi Sharma – Moderator",
+            "The first question comes from Mr. Manish Adukia. Please unmute.",
+            "Manish Adukia - Goldman Sachs",
+            "Thank you for taking my question. What about pricing?",
+            "Shashwat Sharma – Managing Director and Chief Executive Officer (Airtel India), "
+            "Bharti Airtel Limited",
+            "Look, when we speak about pricing architecture, we think long term.",
+        ],
+        company="Bharti Airtel Ltd",
+    )
+    assert [(speaker, role, org) for speaker, role, org, _ in turns] == [
+        ("Vaidehi Sharma", M, None),
+        ("Manish Adukia", A, "Goldman Sachs"),
+        ("Shashwat Sharma", MGMT, None),
+    ]
+    assert turns[2][3] == "Look, when we speak about pricing architecture, we think long term."
+
+
+def test_dash_heading_is_not_a_speaker() -> None:
+    """'Key Highlights – Q2 FY27' has the same shape but no evidence of being a person."""
+    turns = summary(
+        [
+            "Moderator: Welcome. Over to Mr. Ravi Kumar.",
+            "Ravi Kumar: Thank you.",
+            "Key Highlights – Strong Quarter",
+            "Revenue grew 8% and margins improved.",
+        ]
+    )
+    assert [speaker for speaker, *_ in turns] == ["Moderator", "Ravi Kumar"]
+    assert "Key Highlights – Strong Quarter" in turns[1][3]

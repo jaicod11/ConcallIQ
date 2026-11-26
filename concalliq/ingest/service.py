@@ -4,8 +4,9 @@ For each company:
   1. discover: fetch announcements from every exchange, classify each, and store it. Storing is
      idempotent, so re-polling the same date range never creates duplicate rows.
   2. process: for each of its DISCOVERED transcripts, oldest first:
-       a. metadata dedup: same company + both transcripts + within N IST days of a transcript
-          we already have a PDF for -> DUPLICATE, without downloading it at all;
+       a. metadata dedup: same company + both transcripts + OTHER exchange + within N IST days
+          of a transcript we already have a PDF for -> DUPLICATE, without downloading it at all
+          (same-exchange re-uploads are downloaded and compared by quarter at extract time);
        b. download (cached; must really be a PDF);
        c. hash dedup: identical bytes to a stored PDF -> DUPLICATE;
        d. otherwise store the document and move the filing to DOWNLOADED.
@@ -20,10 +21,10 @@ from datetime import date
 from pathlib import Path
 
 from concalliq.config import Settings
+from concalliq.dedup import find_metadata_duplicate, hash_match_reason
 from concalliq.ingest.base import ExchangeClient
 from concalliq.ingest.bse import BseClient
 from concalliq.ingest.classifier import classify
-from concalliq.ingest.dedup import find_metadata_duplicate, hash_match_reason
 from concalliq.ingest.downloader import Downloader
 from concalliq.ingest.errors import FetchError, IngestError
 from concalliq.ingest.http import build_http

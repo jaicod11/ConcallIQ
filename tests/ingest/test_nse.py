@@ -146,7 +146,7 @@ def test_isin_drift_is_logged() -> None:
 
 # ---------------------------------------------------------------------- client (respx)
 
-API = {"host": "www.nseindia.com", "path": "/api/corporate-announcements"}
+API = {"host": "www.nseindia.in", "path": "/api/corporate-announcements"}
 
 
 @respx.mock
@@ -166,7 +166,7 @@ async def test_fetch_sends_expected_query_and_parses() -> None:
         "to_date": "26-11-2026",
         "symbol": "INFY",
     }
-    assert route.calls.last.request.headers["referer"].startswith("https://www.nseindia.com/")
+    assert route.calls.last.request.headers["referer"].startswith("https://www.nseindia.in/")
 
 
 @respx.mock

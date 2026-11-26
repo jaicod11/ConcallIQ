@@ -1,6 +1,12 @@
 from datetime import datetime
 
-from concalliq.ingest.dedup import find_metadata_duplicate, hash_match_reason, metadata_match_reason
+from concalliq.dedup import (
+    QuarterAction,
+    decide_by_quarter,
+    find_metadata_duplicate,
+    hash_match_reason,
+    metadata_match_reason,
+)
 from concalliq.models import Classification, Exchange
 from tests.factories import IST, make_filing
 
@@ -65,3 +71,55 @@ def test_find_returns_first_matching_candidate() -> None:
 def test_hash_reason_mentions_hash_and_canonical() -> None:
     reason = hash_match_reason("ab" * 32, NSE_COPY)
     assert "sha256 abababababab" in reason and "NSE filing 1" in reason
+
+
+# ---------------------------------------------------------------- same exchange, before download
+
+
+def test_same_exchange_never_matches_by_metadata() -> None:
+    """A second NSE upload a day later may be a correction: download it, compare by quarter."""
+    reupload = make_filing(
+        id=2, exchange=Exchange.NSE, announced_at=datetime(2026, 10, 29, 10, 0, tzinfo=IST)
+    )
+    assert metadata_match_reason(reupload, NSE_COPY, window_days=2) is None
+
+
+# ---------------------------------------------------------------------- after extraction (quarter)
+
+
+def test_first_transcript_of_a_quarter_is_kept() -> None:
+    assert decide_by_quarter(NSE_COPY, "Q2 FY27", []).action is QuarterAction.KEEP
+    # The filing itself in the list (e.g. on a re-run) is not a competitor.
+    assert decide_by_quarter(NSE_COPY, "Q2 FY27", [NSE_COPY]).action is QuarterAction.KEEP
+
+
+def test_same_quarter_other_exchange_is_a_duplicate() -> None:
+    decision = decide_by_quarter(bse_copy(), "Q2 FY27", [NSE_COPY])
+    assert decision.action is QuarterAction.DUPLICATE
+    assert decision.other is NSE_COPY
+    assert "same company and quarter (Q2 FY27) as NSE filing 1" in decision.reason
+
+
+def test_same_quarter_same_exchange_newer_supersedes() -> None:
+    corrected = make_filing(
+        id=3, exchange=Exchange.NSE, announced_at=datetime(2026, 10, 29, 10, 0, tzinfo=IST)
+    )
+    decision = decide_by_quarter(corrected, "Q2 FY27", [NSE_COPY])
+    assert decision.action is QuarterAction.SUPERSEDES
+    assert decision.other is NSE_COPY
+    assert "newer NSE upload for Q2 FY27 (filing 3)" in decision.reason
+
+
+def test_same_quarter_same_exchange_older_is_superseded() -> None:
+    """The older copy may be extracted last (e.g. its download failed at first)."""
+    newer = make_filing(
+        id=3, exchange=Exchange.NSE, announced_at=datetime(2026, 10, 29, 10, 0, tzinfo=IST)
+    )
+    decision = decide_by_quarter(NSE_COPY, "Q2 FY27", [newer])
+    assert decision.action is QuarterAction.SUPERSEDED
+    assert decision.other is newer
+
+
+def test_same_timestamp_later_row_wins() -> None:
+    twin = make_filing(id=9, exchange=Exchange.NSE, announced_at=NSE_COPY.announced_at)
+    assert decide_by_quarter(twin, "Q2 FY27", [NSE_COPY]).action is QuarterAction.SUPERSEDES

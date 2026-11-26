@@ -65,7 +65,13 @@ def test_illegal_transitions_raise(current: FilingStatus, new: FilingStatus) -> 
 
 
 @pytest.mark.parametrize(
-    "terminal", [FilingStatus.SUMMARIZED, FilingStatus.SKIPPED, FilingStatus.AUDIO_ONLY]
+    "terminal",
+    [
+        FilingStatus.SKIPPED,
+        FilingStatus.AUDIO_ONLY,
+        FilingStatus.DUPLICATE,
+        FilingStatus.SUPERSEDED,
+    ],
 )
 def test_terminal_statuses_have_no_way_out(terminal: FilingStatus) -> None:
     assert ALLOWED_TRANSITIONS[terminal] == frozenset()

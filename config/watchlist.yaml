@@ -8,6 +8,9 @@
 #   below). BSE's company-header endpoint refused our requests (HTTP 403), so the ISINs are
 #   confirmed by NSE only. The ingest stage logs `watchlist_isin_mismatch` if NSE ever reports
 #   a different ISIN again.
+# - Bharti Airtel replaced ITC (which holds no earnings calls) on 2026-11-26. Checked live the
+#   same way: NSE BHARTIARTL -> "Bharti Airtel Limited", ISIN INE397D01024; BSE 532454 ->
+#   "Bharti Airtel Ltd".
 # ISINs also pass the ISO 6166 check-digit test at load time.
 #
 # Fields:
@@ -60,8 +63,8 @@ companies:
     isin: INE018A01030
     sector: Engineering & Construction
 
-  - name: ITC Ltd
-    nse_symbol: ITC
-    bse_scrip_code: "500875"
-    isin: INE154A01025
-    sector: FMCG
+  - name: Bharti Airtel Ltd
+    nse_symbol: BHARTIARTL
+    bse_scrip_code: "532454"
+    isin: INE397D01024
+    sector: Telecom

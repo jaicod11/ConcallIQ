@@ -43,6 +43,7 @@ uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
 uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # temporary: ingest once
+uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # temporary: extract
 ```
 
 ## Design decisions already agreed with the user (don't re-litigate)
@@ -56,17 +57,25 @@ uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # tempora
   unique on `(exchange, exchange_announcement_id)`, so re-polling is idempotent. The rule-based
   classifier (`concalliq/ingest/classifier.py`) stores `classification` + `classification_reason`.
   TRANSCRIPT starts as `DISCOVERED`; AUDIO_ONLY is stored as status `AUDIO_ONLY`; NOT_RELEVANT as `SKIPPED`.
-- **SKIPPED ≠ DUPLICATE.** `SKIPPED` = not a transcript / irrelevant. `DUPLICATE` = same document
-  as `duplicate_of_id` (always the canonical filing, never a chain), with `duplicate_reason`.
-  Set it only via `Repository.mark_duplicate()`. `Repository.get_sources()` returns the canonical
-  filing plus its duplicates (exchange + URL), so later stages (summaries!) can list all sources.
-- **Dedup must not rely only on the PDF hash** (companies upload separately to NSE and BSE; bytes
-  can differ). Same document if EITHER the SHA-256 matches OR same company + both TRANSCRIPT +
-  announced within `DEDUP_WINDOW_DAYS` (2) on the IST calendar. Once Phase 2 knows each
-  transcript's quarter, the metadata rule must also require the same quarter (`ingest/dedup.py`).
-  Metadata check runs before download (no download for a known copy); hash check after.
-  Only downloaded-or-later transcripts can be canonical, so a copy whose download keeps failing
-  never swallows the other exchange's copy. The earliest successfully downloaded copy wins.
+- **Statuses that point elsewhere:** `SKIPPED` = not a transcript / irrelevant (with
+  `status_reason` when the extract stage decided it). `DUPLICATE` = same document as
+  `canonical_id`. `SUPERSEDED` = an older upload replaced by a newer one on the same exchange;
+  `canonical_id` = the newer filing. Both always point at the canonical filing (never a chain;
+  `mark_duplicate` follows a pointer, `mark_superseded` re-points the old filing's copies), with
+  the evidence in `status_reason`. Set them only via `Repository.mark_duplicate()` /
+  `mark_superseded()`. `Repository.get_sources()` returns the canonical filing plus everything
+  pointing at it (exchange + URL + status), so summaries can list all sources.
+- **Dedup rules** (all in `concalliq/dedup.py`, shared by ingest and extract):
+  1. ingest, before download: same company + both TRANSCRIPT + **different exchange** + announced
+     within `DEDUP_WINDOW_DAYS` (2) on the IST calendar -> DUPLICATE (not downloaded). Within the
+     **same exchange** this rule never applies: both uploads are downloaded.
+  2. ingest, after download: identical SHA-256 (any exchange) -> DUPLICATE.
+  3. extract, once the fiscal quarter is known (same company + same quarter):
+     different exchange -> DUPLICATE of the canonical; same exchange (different hash) -> the
+     NEWER upload supersedes the older (older = SUPERSEDED, newer = canonical, gets summarised);
+     different quarter -> both kept.
+  Only downloaded-or-later transcripts can be canonical at ingest, so a copy whose download keeps
+  failing never swallows the other exchange's copy.
 - **Logging:** structlog over stdlib logging (`concalliq/logging.py`), console or JSON lines
   (`LOG_FORMAT`). Log events as `log.info("event_name", key=value)`.
 - **CLI:** Typer, in `concalliq/__main__.py`.
@@ -79,15 +88,24 @@ uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # tempora
   (`ist_date`, `ist_days_apart`, `fiscal_year`, `fiscal_quarter`). Never use `.date()` on a UTC
   datetime for business logic: 00:30 IST on 1 Oct is still 30 Sep in UTC.
 - **Exchange API facts (verified live 2026-11-26)** are documented in the docstrings of
-  `concalliq/ingest/nse.py` and `bse.py`. Key ones: the NSE API worked without cookies while the
-  homepage returned 403, so cookies are refreshed only on a 401/403; NSE's category is unreliable;
-  BSE's HEADLINE can carry the real subject; BSE has an "Earnings Call Transcript" subcategory.
+  `concalliq/ingest/nse.py` and `bse.py`. Key ones: NSE moved its API to www.nseindia.in (.com now
+  301-redirects); it worked without cookies, so cookies are refreshed only on a 401/403; NSE's
+  category is unreliable; BSE's HEADLINE can carry the real subject; BSE has an "Earnings Call
+  Transcript" subcategory. Neither exchange exposes an XBRL link, so no XBRL parsing exists.
+- **Extract stage** (`concalliq/extract/`): PyMuPDF text with line positions (column-aware order)
+  -> cleaning (layout noise only, **never rewrite words**) -> speaker turns -> metadata read from the
+  *raw* first pages (headers carry title and call date). Quarter: stated in text first, validated
+  against the call date; else the last fiscal quarter before the call date; the source is
+  recorded. OCR (pytesseract) only if < `OCR_MIN_CHARS_PER_PAGE` chars/page; Tesseract missing ->
+  FAILED immediately with "brew install tesseract". Not a transcript (cover letter, presentation,
+  no turns) -> SKIPPED with reason. Canonical transcripts are written to
+  `data/text/<company>/FYxx-Qn.txt`; results (incl. turns, warnings) are stored in `transcripts`.
 - **HTTP politeness:** all exchange traffic goes through `ingest/http.py` `PoliteHttp`
   (per-host rate limit, tenacity retries with backoff/Retry-After, circuit breaker).
 - **Watchlist:** `config/watchlist.yaml`, loaded by `concalliq/watchlist.py`. ISINs are
-  check-digit validated. Symbols and scrip codes were verified live in Phase 1; ISINs come from
-  NSE's `sm_isin` (BSE's header API returned 403). The NSE parser logs `watchlist_isin_mismatch`
-  if they drift.
+  check-digit validated. Symbols and scrip codes were verified live; ISINs come from NSE's
+  `sm_isin` (BSE's header API returned 403). The NSE parser logs `watchlist_isin_mismatch` if they
+  drift. Bharti Airtel replaced ITC (ITC holds no earnings calls).
 
 ## Conventions
 
@@ -98,6 +116,9 @@ uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # tempora
   `Settings(_env_file=None, ...)` so a developer's real `.env` never leaks in.
 - Parser tests use **real** exchange responses saved in `tests/fixtures/` (records unmodified,
   just a subset). When an exchange changes its API, refresh fixtures from a live probe.
+- Extract tests use trimmed **real** transcripts in `tests/fixtures/transcripts/` (see its README)
+  plus synthetic PDFs built in `tests/extract/pdfs.py`. When tuning a heuristic, re-run it over
+  all PDFs in `data/raw/` and check no transcript regresses before changing tests.
 - Tests must not depend on today's date: pin it (e.g. monkeypatch `ist_today`) when a code path
   computes a window from "now".
 - Runtime files go under `DATA_DIR` (gitignored). Sample outputs for the README go in `samples/` (committed).

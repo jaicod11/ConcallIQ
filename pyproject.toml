@@ -55,6 +55,8 @@ asyncio_default_fixture_loop_scope = "function"
 # - `--disable-socket`: pytest-socket makes any accidental real network call fail loudly.
 #   Unix sockets stay allowed because asyncio's event loop uses a local socketpair internally.
 addopts = "-m 'not live' --disable-socket --allow-unix-socket"
+# PyMuPDF's SWIG bindings emit this on import under Python 3.12; it is not about our code.
+filterwarnings = ["ignore:builtin type swig:DeprecationWarning"]
 markers = [
     "live: needs the real internet / real exchange or Gemini APIs (skipped by default; run with `pytest -m live`)",
 ]
@@ -70,3 +72,5 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+# An explicit if/else is often easier to read (and explain) than a one-line ternary.
+ignore = ["SIM108"]

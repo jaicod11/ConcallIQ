@@ -86,7 +86,7 @@ def test_ingest_command_end_to_end_with_mocked_exchanges(
     monkeypatch.setattr("concalliq.__main__.ist_today", lambda: date(2026, 11, 26))
     nse_records = load_fixture("nse_announcements_INFY.json")
     bse_page = load_fixture("bse_announcements_500209.json")
-    respx.get(host="www.nseindia.com", path="/api/corporate-announcements").mock(
+    respx.get(host="www.nseindia.in", path="/api/corporate-announcements").mock(
         return_value=httpx.Response(200, json=nse_records)
     )
     respx.get(host="api.bseindia.com").mock(return_value=httpx.Response(200, json=bse_page))
@@ -98,7 +98,7 @@ def test_ingest_command_end_to_end_with_mocked_exchanges(
     assert result.exit_code == 0, result.output
     assert "Infosys Ltd (INFY / 500209)" in result.output
     assert "DOWNLOADED  Earnings Call Transcript" in result.output
-    assert "DUPLICATE" in result.output and "duplicate of #" in result.output
+    assert "DUPLICATE" in result.output and "duplicate, canonical #" in result.output
     assert "duplicates: 1" in result.output
     assert pdf_route.call_count == 1  # BSE copy caught by metadata, never downloaded
     assert list((cli_env / "data" / "raw" / "NSE" / "INFY").glob("*.pdf"))
@@ -112,3 +112,67 @@ def test_ingest_rejects_unknown_company(cli_env: Path) -> None:
     result = runner.invoke(app, ["ingest", "--company", "NOPE"])
     assert result.exit_code == 2
     assert "not in the watchlist" in result.output
+
+
+# ---------------------------------------------------------------------- extract (temporary command)
+
+TRANSCRIPTS = Path(__file__).parent / "fixtures" / "transcripts"
+
+
+def test_extract_command_on_a_pdf_path_prints_metadata_and_turns(cli_env: Path) -> None:
+    result = runner.invoke(
+        app, ["extract", str(TRANSCRIPTS / "hdfcbank_q2fy27_trimmed.pdf"), "--turns", "2"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "quarter:     Q2 FY27 (from text)" in result.output
+    assert "call date:   2026-10-17 (from text)" in result.output
+    assert "[moderator] Moderator: Ladies and gentlemen" in result.output
+
+
+def test_extract_command_needs_a_target(cli_env: Path) -> None:
+    result = runner.invoke(app, ["extract"])
+    assert result.exit_code == 2
+
+
+def test_extract_command_reports_missing_file(cli_env: Path) -> None:
+    result = runner.invoke(app, ["extract", "nope.pdf"])
+    assert result.exit_code == 1
+    assert "error" in result.output
+
+
+@respx.mock
+def test_extract_command_by_filing_id_updates_the_database(
+    cli_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ingest (mocked exchanges, real transcript bytes) then `extract <id>` and `--pending`."""
+    monkeypatch.setattr("concalliq.__main__.ist_today", lambda: date(2026, 11, 26))
+    nse_records = load_fixture("nse_announcements_INFY.json")
+    respx.get(host="www.nseindia.in", path="/api/corporate-announcements").mock(
+        return_value=httpx.Response(200, json=nse_records)
+    )
+    respx.get(host="api.bseindia.com").mock(
+        return_value=httpx.Response(200, json={"Table": [], "Table1": [{"ROWCNT": 0}]})
+    )
+    nse_pdf = next(r["attchmntFile"] for r in nse_records if "Transcript" in r["attchmntText"])
+    respx.get(nse_pdf).mock(
+        return_value=httpx.Response(
+            200, content=(TRANSCRIPTS / "infosys_q2fy27_trimmed.pdf").read_bytes()
+        )
+    )
+    assert runner.invoke(app, ["ingest", "--days", "60", "--company", "INFY"]).exit_code == 0
+
+    listing = runner.invoke(app, ["ingest", "--days", "60", "--company", "INFY"]).output
+    filing_id = next(
+        line.split()[0].lstrip("#") for line in listing.splitlines() if "DOWNLOADED" in line
+    )
+    result = runner.invoke(app, ["extract", filing_id, "--turns", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert "status:      EXTRACTED" in result.output
+    assert "DATA_DIR/text/INFY/FY27-Q2.txt" in result.output
+    assert (cli_env / "data" / "text" / "INFY" / "FY27-Q2.txt").exists()
+
+    again = runner.invoke(app, ["extract", filing_id])  # already done: shows stored result
+    assert "showing the stored result" in again.output
+    assert runner.invoke(app, ["extract", "--pending"]).exit_code == 0  # nothing left: fine

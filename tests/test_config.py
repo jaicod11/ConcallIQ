@@ -101,6 +101,7 @@ def test_ensure_dirs_creates_runtime_folders(tmp_path: Path) -> None:
     settings.ensure_dirs()
 
     assert settings.raw_dir.is_dir()
+    assert settings.text_dir.is_dir()
     assert settings.cache_dir.is_dir()
     assert settings.raw_dir.parent == settings.data_dir
 

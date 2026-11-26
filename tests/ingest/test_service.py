@@ -77,8 +77,8 @@ async def test_same_pdf_on_both_exchanges_gives_one_canonical_with_two_sources(
     [duplicate] = report.duplicates
     assert canonical.exchange is Exchange.NSE  # earliest announcement wins
     assert duplicate.status is FilingStatus.DUPLICATE
-    assert duplicate.duplicate_of_id == canonical.id
-    assert duplicate.duplicate_reason is not None and "identical PDF" in duplicate.duplicate_reason
+    assert duplicate.canonical_id == canonical.id
+    assert duplicate.status_reason is not None and "identical PDF" in duplicate.status_reason
 
     sources = await repo.get_sources(canonical.id)
     assert [(s.exchange, s.attachment_url, s.is_canonical) for s in sources] == [
@@ -104,8 +104,8 @@ async def test_different_bytes_same_call_is_caught_by_metadata_without_downloadi
 
     [duplicate] = report.duplicates
     assert duplicate.exchange is Exchange.BSE
-    assert duplicate.duplicate_reason is not None
-    assert "1 day(s) apart (IST)" in duplicate.duplicate_reason
+    assert duplicate.status_reason is not None
+    assert "1 day(s) apart (IST)" in duplicate.status_reason
     assert bse.fetched_urls == []  # never downloaded: kinder to the exchange
     assert [s.exchange for s in await repo.get_sources(duplicate.id)] == [
         Exchange.NSE,
@@ -270,7 +270,7 @@ async def test_if_first_copy_keeps_failing_the_second_becomes_canonical(
     second = await service.run(START, END, [company])  # NSE retried: now matches BSE by metadata
     [nse_duplicate] = second.duplicates
     assert nse_duplicate.exchange is Exchange.NSE
-    assert nse_duplicate.duplicate_of_id == bse_filing.id
+    assert nse_duplicate.canonical_id == bse_filing.id
     assert nse.fetched_urls == [NSE_URL]  # not downloaded again once known to be a copy
 
 

@@ -26,7 +26,16 @@ def test_shipped_watchlist_loads() -> None:
 
     assert len(companies) == 8
     symbols = {c.nse_symbol for c in companies}
-    assert symbols == {"HDFCBANK", "ICICIBANK", "INFY", "TCS", "MARUTI", "SUNPHARMA", "LT", "ITC"}
+    assert symbols == {
+        "HDFCBANK",
+        "ICICIBANK",
+        "INFY",
+        "TCS",
+        "MARUTI",
+        "SUNPHARMA",
+        "LT",
+        "BHARTIARTL",
+    }
     assert all(c.isin and c.bse_scrip_code and c.sector for c in companies)
     assert len({c.sector for c in companies}) >= 5  # spread across sectors
 

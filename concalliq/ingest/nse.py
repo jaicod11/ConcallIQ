@@ -11,6 +11,8 @@ What the live API actually did when probed (Nov 2026):
 - `an_dt` is IST wall-clock time ("28-Oct-2026 17:38:42"); `seq_id` is the unique id.
 - Attachments live on nsearchives.nseindia.in (note: .in) and download without cookies.
 - There is only a `hasXbrl` boolean, no XBRL link, so `xbrl_url` stays empty for NSE.
+- Later the same day, www.nseindia.com started answering 301 -> www.nseindia.in for every
+  API call, so we now call .in directly (the HTTP client still follows redirects).
 """
 
 import re
@@ -26,9 +28,9 @@ from concalliq.timeutils import as_ist
 
 log = get_logger(__name__)
 
-HOME_URL = "https://www.nseindia.com/"
-ANNOUNCEMENTS_URL = "https://www.nseindia.com/api/corporate-announcements"
-_REFERER = "https://www.nseindia.com/companies-listing/corporate-filings-announcements"
+HOME_URL = "https://www.nseindia.in/"
+ANNOUNCEMENTS_URL = "https://www.nseindia.in/api/corporate-announcements"
+_REFERER = "https://www.nseindia.in/companies-listing/corporate-filings-announcements"
 
 _API_HEADERS = {"Accept": "application/json, text/plain, */*", "Referer": _REFERER}
 _PAGE_HEADERS = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}

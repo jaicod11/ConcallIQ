@@ -6,9 +6,11 @@ from concalliq.timeutils import (
     IST,
     as_ist,
     fiscal_quarter,
+    fiscal_quarter_end,
     fiscal_year,
     ist_date,
     ist_days_apart,
+    last_completed_quarter,
     to_ist,
 )
 
@@ -62,3 +64,35 @@ def test_naive_and_aware_inputs_are_checked() -> None:
         to_ist(datetime(2026, 1, 1))
     with pytest.raises(ValueError, match="naive"):
         as_ist(datetime(2026, 1, 1, tzinfo=UTC))
+
+
+@pytest.mark.parametrize(
+    ("fy", "quarter", "end"),
+    [
+        (2027, 1, date(2026, 6, 30)),
+        (2027, 2, date(2026, 9, 30)),
+        (2027, 3, date(2026, 12, 31)),
+        (2027, 4, date(2027, 3, 31)),
+    ],
+)
+def test_fiscal_quarter_end(fy: int, quarter: int, end: date) -> None:
+    assert fiscal_quarter_end(fy, quarter) == end
+
+
+def test_fiscal_quarter_end_rejects_bad_quarter() -> None:
+    with pytest.raises(ValueError):
+        fiscal_quarter_end(2027, 5)
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (date(2027, 1, 25), (2027, 3)),  # fiscal-year boundary: Jan call -> Oct-Dec quarter
+        (date(2026, 10, 16), (2027, 2)),
+        (date(2026, 7, 20), (2027, 1)),
+        (date(2026, 4, 18), (2026, 4)),  # April call -> Q4 of the fiscal year just ended
+        (date(2026, 10, 1), (2027, 2)),
+    ],
+)
+def test_last_completed_quarter(call: date, expected: tuple[int, int]) -> None:
+    assert last_completed_quarter(call) == expected

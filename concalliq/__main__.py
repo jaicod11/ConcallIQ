@@ -2,14 +2,17 @@
 
 import asyncio
 from datetime import datetime, time, timedelta
+from pathlib import Path
 
 import typer
 
 from concalliq import __version__
 from concalliq.config import Settings, get_settings
+from concalliq.extract import ExtractService, extract_pdf
+from concalliq.extract.errors import ExtractError
 from concalliq.ingest import IngestReport, open_ingest_service
 from concalliq.logging import configure_logging
-from concalliq.models import Classification, Company, Filing
+from concalliq.models import Classification, Company, ExtractedTranscript, Filing, FilingStatus
 from concalliq.storage import Repository, create_engine, init_db, make_sessionmaker
 from concalliq.timeutils import IST, ist_today, to_ist
 from concalliq.watchlist import WatchlistError, load_watchlist
@@ -115,13 +118,119 @@ def _format_filing(filing: Filing) -> str:
     line = (
         f"  #{filing.id:<4} {when}  {filing.exchange:3}  {filing.status:10}  {filing.subject[:70]}"
     )
-    if filing.duplicate_of_id is not None:
-        line += f"\n         -> duplicate of #{filing.duplicate_of_id}: {filing.duplicate_reason}"
+    if filing.canonical_id is not None:
+        line += (
+            f"\n         -> {filing.status.lower()}, canonical #{filing.canonical_id}: "
+            f"{filing.status_reason}"
+        )
+    elif filing.status_reason:
+        line += f"\n         -> {filing.status_reason[:150]}"
     elif filing.last_error:
         line += f"\n         -> attempt {filing.attempts} failed: {filing.last_error[:150]}"
     else:
         line += f"\n         -> {filing.classification_reason[:150]}"
     return line
+
+
+@app.command()
+def extract(
+    target: str | None = typer.Argument(None, help="A filing id from the database, or a PDF path."),
+    pending: bool = typer.Option(False, "--pending", help="Extract every DOWNLOADED filing."),
+    show_turns: int = typer.Option(5, "--turns", help="How many speaker turns to print."),
+) -> None:
+    """(Temporary) Extract a filing (updates the DB) or a PDF file (read-only) and print it."""
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    if target is None and not pending:
+        typer.echo("error: give a filing id or a PDF path, or use --pending", err=True)
+        raise typer.Exit(2)
+    if target is not None and not target.isdigit():
+        try:
+            transcript = extract_pdf(
+                Path(target),
+                ocr_min_chars_per_page=settings.ocr_min_chars_per_page,
+                ocr_dpi=settings.ocr_dpi,
+            )
+        except (ExtractError, FileNotFoundError) as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        _print_transcript(transcript, show_turns)
+        return
+    asyncio.run(_run_extract(settings, int(target) if target else None, show_turns))
+
+
+async def _run_extract(settings: Settings, filing_id: int | None, show_turns: int) -> None:
+    settings.ensure_dirs()
+    engine = create_engine(settings.database_url)
+    try:
+        await init_db(engine)
+        repo = Repository(make_sessionmaker(engine))
+        service = ExtractService(
+            repo,
+            data_dir=settings.data_dir,
+            text_dir=settings.text_dir,
+            max_attempts=settings.max_attempts,
+            ocr_min_chars_per_page=settings.ocr_min_chars_per_page,
+            ocr_dpi=settings.ocr_dpi,
+        )
+        if filing_id is None:
+            report = await service.run()
+            ids = [f.id for f in report.extracted + report.skipped + report.duplicates]
+            ids += [f.id for f in report.superseded]
+            for filing_id_ in sorted(set(ids)):
+                await _print_filing_result(repo, filing_id_, show_turns=0)
+            for failure in report.failures:
+                typer.echo(f"failure: {failure}")
+            return
+        filing = await repo.get_filing(filing_id)
+        if filing is None:
+            typer.echo(f"error: no filing #{filing_id}", err=True)
+            raise typer.Exit(2)
+        if filing.status is FilingStatus.DOWNLOADED:
+            report = await service.run([filing_id])
+            for failure in report.failures:
+                typer.echo(f"failure: {failure}")
+        else:
+            typer.echo(f"(filing #{filing_id} is {filing.status}; showing the stored result)")
+        await _print_filing_result(repo, filing_id, show_turns)
+    finally:
+        await engine.dispose()
+
+
+async def _print_filing_result(repo: Repository, filing_id: int, show_turns: int) -> None:
+    filing = await repo.get_filing(filing_id)
+    transcript = await repo.get_transcript(filing_id)
+    assert filing is not None
+    status = f"{filing.status}"
+    if filing.status_reason:
+        status += f" ({filing.status_reason})"
+    text_path = await repo.get_transcript_path(filing_id)
+    if text_path:
+        status += f" -> DATA_DIR/{text_path}"
+    typer.echo(f"\n#{filing.id} {filing.exchange} {filing.subject[:70]}\n  status:      {status}")
+    if transcript is not None:
+        _print_transcript(transcript, show_turns, indent="  ")
+
+
+def _print_transcript(transcript: ExtractedTranscript, show_turns: int, indent: str = "") -> None:
+    meta = transcript.metadata
+    roles: dict[str, int] = {}
+    for turn in transcript.turns:
+        roles[turn.role.value] = roles.get(turn.role.value, 0) + 1
+    lines = [
+        f"company:     {meta.company_name or '-'}",
+        f"call date:   {meta.call_date or '-'} (from {meta.call_date_source or '-'})",
+        f"quarter:     {meta.quarter_label or '-'} (from {meta.quarter_source or '-'})",
+        f"pages/chars: {transcript.page_count} pages, {transcript.char_count:,} characters, "
+        f"{transcript.method}",
+        f"turns:       {len(transcript.turns)} {roles}",
+        f"warnings:    {'; '.join(transcript.warnings) or '-'}",
+    ]
+    for line in lines:
+        typer.echo(f"{indent}{line}")
+    for turn in transcript.turns[:show_turns]:
+        who = turn.speaker + (f" ({turn.organization})" if turn.organization else "")
+        typer.echo(f"{indent}  [{turn.role}] {who}: {turn.text[:220]}")
 
 
 if __name__ == "__main__":

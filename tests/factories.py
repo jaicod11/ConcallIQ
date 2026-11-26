@@ -10,13 +10,20 @@ import httpx
 
 from concalliq.ingest.http import CircuitBreaker, HostRateLimiter, PoliteHttp
 from concalliq.models import (
+    CallDateSource,
     Classification,
     Company,
     DiscoveredFiling,
     Exchange,
+    ExtractedTranscript,
+    ExtractionMethod,
     Filing,
     FilingStatus,
+    QuarterSource,
     RawAnnouncement,
+    SpeakerRole,
+    TranscriptMetadata,
+    Turn,
     utcnow,
 )
 
@@ -79,13 +86,48 @@ def make_filing(**overrides: object) -> Filing:
         "status": FilingStatus.DOWNLOADED,
         "attempts": 0,
         "last_error": None,
-        "duplicate_of_id": None,
-        "duplicate_reason": None,
+        "canonical_id": None,
+        "status_reason": None,
         "created_at": utcnow(),
         "updated_at": utcnow(),
     }
     fields.update(overrides)
     return Filing.model_validate(fields)
+
+
+def make_transcript(filing_id: int | None = 1, **overrides: object) -> ExtractedTranscript:
+    """A small but valid extraction result (Q2 FY27, a few turns)."""
+    turns = [
+        Turn(
+            speaker="Moderator", role=SpeakerRole.MODERATOR, text="Ladies and gentlemen, welcome."
+        ),
+        Turn(speaker="Salil Parekh", role=SpeakerRole.MANAGEMENT, text="Thank you. Revenue grew."),
+        Turn(
+            speaker="Ankur Rudra",
+            role=SpeakerRole.ANALYST,
+            organization="JPMorgan",
+            text="What about margins?",
+        ),
+    ]
+    fields: dict[str, object] = {
+        "filing_id": filing_id,
+        "metadata": TranscriptMetadata(
+            company_name="Infosys Ltd",
+            call_date=date(2026, 10, 16),
+            call_date_source=CallDateSource.TEXT,
+            fiscal_year=2027,
+            fiscal_quarter=2,
+            quarter_source=QuarterSource.TEXT,
+        ),
+        "front_matter": "Infosys Limited Q2 FY27 Earnings Conference Call",
+        "text": "Infosys Limited Q2 FY27 Earnings Conference Call\n\nModerator: Ladies and ...",
+        "turns": turns,
+        "page_count": 20,
+        "char_count": 50_000,
+        "method": ExtractionMethod.TEXT_LAYER,
+    }
+    fields.update(overrides)
+    return ExtractedTranscript.model_validate(fields)
 
 
 class FakeSleep:

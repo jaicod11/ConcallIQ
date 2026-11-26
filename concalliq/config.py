@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     # Two transcripts of one company announced within this many IST days are the same call.
     dedup_window_days: int = Field(default=2, ge=0)
 
+    # --- Extract stage ---
+    # Below this many characters per page (on average), the PDF is treated as scanned and OCR'd.
+    ocr_min_chars_per_page: int = Field(default=200, ge=0)
+    # Resolution pages are rendered at for OCR; 300 dpi is Tesseract's sweet spot for print.
+    ocr_dpi: int = Field(default=300, ge=72, le=600)
+
     # --- Paths / storage ---
     data_dir: Path = Path("data")
     watchlist_path: Path = Path("config/watchlist.yaml")
@@ -83,13 +89,18 @@ class Settings(BaseSettings):
         return self.data_dir / "raw"
 
     @property
+    def text_dir(self) -> Path:
+        """Clean transcript text, as data/text/<company>/<quarter>.txt."""
+        return self.data_dir / "text"
+
+    @property
     def cache_dir(self) -> Path:
         """Scratch space for intermediate artefacts (e.g. LLM chunk results)."""
         return self.data_dir / "cache"
 
     def ensure_dirs(self) -> None:
         """Create the runtime folders. Called at startup, never at import time."""
-        for directory in (self.data_dir, self.raw_dir, self.cache_dir):
+        for directory in (self.data_dir, self.raw_dir, self.text_dir, self.cache_dir):
             directory.mkdir(parents=True, exist_ok=True)
 
 
