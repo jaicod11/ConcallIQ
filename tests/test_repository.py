@@ -4,12 +4,14 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from concalliq.models import (
+    Classification,
     Company,
     ConcallSummary,
     Document,
     Exchange,
     ExtractedTranscript,
     ExtractionMethod,
+    Filing,
     FilingStatus,
     InvalidTransitionError,
 )
@@ -232,40 +234,151 @@ async def test_long_error_messages_are_truncated(repo: Repository, company: Comp
     assert len(filing.last_error) == 2000
 
 
-async def test_duplicate_is_skipped_with_pointer(repo: Repository, company: Company) -> None:
+async def _nse_and_bse_twins(repo: Repository, company: Company) -> tuple[Filing, Filing]:
     assert company.id is not None
     nse = await repo.add_filing(make_discovered_filing(company.id, exchange=Exchange.NSE))
-    bse = await repo.add_filing(make_discovered_filing(company.id, exchange=Exchange.BSE))
+    bse = await repo.add_filing(
+        make_discovered_filing(
+            company.id,
+            exchange=Exchange.BSE,
+            exchange_code="500209",
+            attachment_url="https://www.bseindia.com/xml-data/corpfiling/AttachLive/x.pdf",
+        )
+    )
     assert nse is not None and bse is not None
-
-    skipped = await repo.transition(bse.id, FilingStatus.SKIPPED, duplicate_of_id=nse.id)
-
-    assert skipped.status is FilingStatus.SKIPPED
-    assert skipped.duplicate_of_id == nse.id
+    return nse, bse
 
 
-async def test_duplicate_pointer_only_allowed_for_skipped(
+async def test_mark_duplicate_sets_status_pointer_and_reason(
     repo: Repository, company: Company
 ) -> None:
-    assert company.id is not None
-    filing = await repo.add_filing(make_discovered_filing(company.id))
-    assert filing is not None
+    nse, bse = await _nse_and_bse_twins(repo, company)
 
-    with pytest.raises(ValueError, match="SKIPPED"):
-        await repo.transition(filing.id, FilingStatus.DOWNLOADED, duplicate_of_id=1)
+    duplicate = await repo.mark_duplicate(bse.id, canonical_id=nse.id, reason="identical PDF")
+
+    assert duplicate.status is FilingStatus.DUPLICATE
+    assert duplicate.duplicate_of_id == nse.id
+    assert duplicate.duplicate_reason == "identical PDF"
+
+
+async def test_canonical_filing_exposes_duplicate_as_alternate_source(
+    repo: Repository, company: Company
+) -> None:
+    nse, bse = await _nse_and_bse_twins(repo, company)
+    await repo.mark_duplicate(bse.id, canonical_id=nse.id, reason="same call")
+
+    sources = await repo.get_sources(nse.id)
+
+    assert [(s.exchange, s.is_canonical) for s in sources] == [
+        (Exchange.NSE, True),
+        (Exchange.BSE, False),
+    ]
+    assert sources[1].attachment_url == bse.attachment_url
+    assert await repo.get_sources(bse.id) == sources  # same answer from the duplicate's side
+
+
+async def test_filing_without_duplicates_has_one_source(repo: Repository, company: Company) -> None:
+    nse, _ = await _nse_and_bse_twins(repo, company)
+    [only] = await repo.get_sources(nse.id)
+    assert only.is_canonical and only.filing_id == nse.id
+
+
+async def test_transition_refuses_duplicate_without_pointer(
+    repo: Repository, company: Company
+) -> None:
+    nse, _ = await _nse_and_bse_twins(repo, company)
+    with pytest.raises(ValueError, match="mark_duplicate"):
+        await repo.transition(nse.id, FilingStatus.DUPLICATE)
+
+
+async def test_duplicate_pointer_rules(repo: Repository, company: Company) -> None:
+    nse, bse = await _nse_and_bse_twins(repo, company)
+
     with pytest.raises(ValueError, match="itself"):
-        await repo.transition(filing.id, FilingStatus.SKIPPED, duplicate_of_id=filing.id)
+        await repo.mark_duplicate(nse.id, canonical_id=nse.id, reason="x")
+    with pytest.raises(NotFoundError):
+        await repo.mark_duplicate(nse.id, canonical_id=999, reason="x")
+
+    await repo.mark_duplicate(bse.id, canonical_id=nse.id, reason="x")
+    assert company.id is not None
+    third = await repo.add_filing(
+        make_discovered_filing(company.id, exchange_announcement_id="ANN-3")
+    )
+    assert third is not None
+    with pytest.raises(ValueError, match="itself a duplicate"):  # no chains: point at canonical
+        await repo.mark_duplicate(third.id, canonical_id=bse.id, reason="x")
 
 
-async def test_duplicate_pointer_must_reference_existing_filing(
+async def test_duplicate_is_terminal(repo: Repository, company: Company) -> None:
+    nse, bse = await _nse_and_bse_twins(repo, company)
+    await repo.mark_duplicate(bse.id, canonical_id=nse.id, reason="x")
+
+    with pytest.raises(InvalidTransitionError):
+        await repo.transition(bse.id, FilingStatus.DOWNLOADED)
+
+
+@pytest.mark.parametrize(
+    ("classification", "expected_status"),
+    [
+        (Classification.TRANSCRIPT, FilingStatus.DISCOVERED),
+        (Classification.AUDIO_ONLY, FilingStatus.AUDIO_ONLY),
+        (Classification.NOT_RELEVANT, FilingStatus.SKIPPED),
+    ],
+)
+async def test_initial_status_follows_classification(
+    repo: Repository,
+    company: Company,
+    classification: Classification,
+    expected_status: FilingStatus,
+) -> None:
+    assert company.id is not None
+    filing = await repo.add_filing(
+        make_discovered_filing(
+            company.id, classification=classification, classification_reason="because"
+        )
+    )
+    assert filing is not None
+    assert filing.status is expected_status
+    assert filing.classification_reason == "because"
+
+
+async def test_raw_payload_and_extra_fields_round_trip(repo: Repository, company: Company) -> None:
+    assert company.id is not None
+    discovered = make_discovered_filing(
+        company.id,
+        description="long text",
+        subcategory="Earnings Call Transcript",
+        xbrl_url="https://example.invalid/x.xml",
+        raw={"seq_id": "106870398", "nested": {"a": [1, 2]}},
+    )
+    stored = await repo.add_filing(discovered)
+    assert stored is not None
+    reloaded = await repo.get_filing(stored.id)
+    assert reloaded is not None
+    assert (
+        reloaded.model_dump(include=set(type(discovered).model_fields)) == discovered.model_dump()
+    )
+
+
+async def test_list_canonical_transcripts_only_counts_downloaded_transcripts(
     repo: Repository, company: Company
 ) -> None:
     assert company.id is not None
-    filing = await repo.add_filing(make_discovered_filing(company.id))
-    assert filing is not None
+    pending = await repo.add_filing(
+        make_discovered_filing(company.id, exchange_announcement_id="p")
+    )
+    done = await repo.add_filing(make_discovered_filing(company.id, exchange_announcement_id="d"))
+    await repo.add_filing(
+        make_discovered_filing(
+            company.id,
+            exchange_announcement_id="n",
+            classification=Classification.NOT_RELEVANT,
+        )
+    )
+    assert pending is not None and done is not None
+    await repo.transition(done.id, FilingStatus.DOWNLOADED)
 
-    with pytest.raises(IntegrityError):
-        await repo.transition(filing.id, FilingStatus.SKIPPED, duplicate_of_id=999)
+    assert [f.id for f in await repo.list_canonical_transcripts(company.id)] == [done.id]
 
 
 # ---------------------------------------------------------------------- documents & transcripts

@@ -7,26 +7,54 @@ callers can never trip over that, and stages stay independent of SQLAlchemy.
 Each public method runs in its own short transaction.
 """
 
+from datetime import datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from concalliq.models import (
     ACTIVE_STATUSES,
+    Classification,
     Company,
     ConcallSummary,
     DiscoveredFiling,
     Document,
     ExtractedTranscript,
     Filing,
+    FilingSource,
     FilingStatus,
     InvalidTransitionError,
     check_transition,
+    initial_status,
     utcnow,
 )
 from concalliq.storage.tables import CompanyRow, DocumentRow, FilingRow, SummaryRow
 
 # Exception messages can be huge (whole HTML error pages). Keep enough to debug, not megabytes.
 MAX_ERROR_LENGTH = 2000
+
+# Statuses at which a filing has its PDF stored in `documents`.
+_HAS_DOCUMENT = (FilingStatus.DOWNLOADED, FilingStatus.EXTRACTED, FilingStatus.SUMMARIZED)
+
+
+def _apply_transition(row: FilingRow, new_status: FilingStatus) -> None:
+    """Validate and apply a status change on a row (shared by transition and mark_duplicate)."""
+    check_transition(row.status, new_status)
+    row.status = new_status
+    row.attempts = 0
+    row.last_error = None
+    row.updated_at = utcnow()
+
+
+def _source(row: FilingRow, *, is_canonical: bool) -> FilingSource:
+    return FilingSource(
+        filing_id=row.id,
+        exchange=row.exchange,
+        exchange_announcement_id=row.exchange_announcement_id,
+        attachment_url=row.attachment_url,
+        announced_at=row.announced_at,
+        is_canonical=is_canonical,
+    )
 
 
 class NotFoundError(LookupError):
@@ -68,7 +96,8 @@ class Repository:
     # ------------------------------------------------------------------ filings
 
     async def add_filing(self, filing: DiscoveredFiling) -> Filing | None:
-        """Store a newly discovered filing as DISCOVERED.
+        """Store a newly seen announcement. Its starting status follows its classification
+        (transcripts start DISCOVERED; audio-only and irrelevant ones are stored already finished).
 
         Returns None if this (exchange, exchange_announcement_id) is already stored. That makes
         discovery idempotent: every poll re-sees recent announcements, and only new ones get a row.
@@ -83,7 +112,7 @@ class Repository:
             )
             if existing_id is not None:
                 return None
-            row = FilingRow(**filing.model_dump())
+            row = FilingRow(**filing.model_dump(), status=initial_status(filing.classification))
             session.add(row)
             await session.flush()
             return Filing.model_validate(row)
@@ -98,45 +127,96 @@ class Repository:
         *,
         status: FilingStatus | None = None,
         company_id: int | None = None,
+        announced_since: datetime | None = None,
+        oldest_first: bool = False,
         limit: int = 100,
     ) -> list[Filing]:
-        """Newest announcements first, optionally filtered by status and/or company."""
-        query = select(FilingRow).order_by(FilingRow.announced_at.desc(), FilingRow.id.desc())
+        """Newest announcements first (or oldest first), optionally filtered."""
+        if oldest_first:
+            order = (FilingRow.announced_at.asc(), FilingRow.id.asc())
+        else:
+            order = (FilingRow.announced_at.desc(), FilingRow.id.desc())
+        query = select(FilingRow).order_by(*order)
         if status is not None:
             query = query.where(FilingRow.status == status)
         if company_id is not None:
             query = query.where(FilingRow.company_id == company_id)
+        if announced_since is not None:
+            query = query.where(FilingRow.announced_at >= announced_since)
         async with self._sessionmaker() as session:
             rows = await session.scalars(query.limit(limit))
             return [Filing.model_validate(row) for row in rows]
+
+    async def list_canonical_transcripts(self, company_id: int) -> list[Filing]:
+        """Transcripts of a company that have their own PDF stored (oldest first).
+
+        These are the filings a newly found transcript may turn out to be a copy of. Only
+        downloaded-or-later filings count: if the first copy's download keeps failing, the second
+        copy is processed instead of being parked as a duplicate of a filing that may never work.
+        """
+        query = (
+            select(FilingRow)
+            .where(
+                FilingRow.company_id == company_id,
+                FilingRow.classification == Classification.TRANSCRIPT,
+                FilingRow.status.in_(_HAS_DOCUMENT),
+            )
+            .order_by(FilingRow.announced_at.asc(), FilingRow.id.asc())
+        )
+        async with self._sessionmaker() as session:
+            return [Filing.model_validate(row) for row in await session.scalars(query)]
+
+    async def get_sources(self, filing_id: int) -> list[FilingSource]:
+        """Every exchange copy of this transcript: the canonical filing first, then duplicates.
+
+        Asking with a duplicate's id gives the same answer as asking with its canonical's id.
+        """
+        async with self._sessionmaker() as session:
+            row = await self._get_filing_row(session, filing_id)
+            canonical = row
+            if row.duplicate_of_id is not None:
+                canonical = await self._get_filing_row(session, row.duplicate_of_id)
+            copies = await session.scalars(
+                select(FilingRow)
+                .where(FilingRow.duplicate_of_id == canonical.id)
+                .order_by(FilingRow.announced_at.asc(), FilingRow.id.asc())
+            )
+            return [_source(canonical, is_canonical=True)] + [
+                _source(copy, is_canonical=False) for copy in copies
+            ]
 
     async def count_filings(self) -> int:
         async with self._sessionmaker() as session:
             return await session.scalar(select(func.count()).select_from(FilingRow)) or 0
 
-    async def transition(
-        self, filing_id: int, new_status: FilingStatus, *, duplicate_of_id: int | None = None
-    ) -> Filing:
+    async def transition(self, filing_id: int, new_status: FilingStatus) -> Filing:
         """Move a filing to `new_status` after its current stage succeeded (or it was classified).
 
         Raises InvalidTransitionError for edges not in ALLOWED_TRANSITIONS. Resets `attempts` and
         `last_error`, because those count failures of the stage the filing has just left.
+        Use mark_duplicate() for DUPLICATE, which also needs a pointer and a reason.
         """
-        if duplicate_of_id is not None:
-            if new_status is not FilingStatus.SKIPPED:
-                raise ValueError("duplicate_of_id only makes sense when moving to SKIPPED")
-            if duplicate_of_id == filing_id:
-                raise ValueError("a filing cannot be a duplicate of itself")
-
+        if new_status is FilingStatus.DUPLICATE:
+            raise ValueError("use mark_duplicate() to mark a filing as DUPLICATE")
         async with self._sessionmaker.begin() as session:
             row = await self._get_filing_row(session, filing_id)
-            check_transition(row.status, new_status)
-            row.status = new_status
-            row.attempts = 0
-            row.last_error = None
-            if duplicate_of_id is not None:
-                row.duplicate_of_id = duplicate_of_id
-            row.updated_at = utcnow()
+            _apply_transition(row, new_status)
+            await session.flush()
+            return Filing.model_validate(row)
+
+    async def mark_duplicate(self, filing_id: int, *, canonical_id: int, reason: str) -> Filing:
+        """Mark a filing as the same document as `canonical_id`, recording why we think so."""
+        if canonical_id == filing_id:
+            raise ValueError("a filing cannot be a duplicate of itself")
+        async with self._sessionmaker.begin() as session:
+            row = await self._get_filing_row(session, filing_id)
+            canonical = await self._get_filing_row(session, canonical_id)
+            # Always point at the canonical filing, so sources are one hop away (no chains).
+            if canonical.status is FilingStatus.DUPLICATE:
+                raise ValueError(f"filing {canonical_id} is itself a duplicate; use its canonical")
+            _apply_transition(row, FilingStatus.DUPLICATE)
+            row.duplicate_of_id = canonical_id
+            row.duplicate_reason = reason
             await session.flush()
             return Filing.model_validate(row)
 

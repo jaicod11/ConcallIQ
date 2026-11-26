@@ -8,7 +8,7 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
-from concalliq.models import Exchange, ExtractionMethod, FilingStatus, utcnow
+from concalliq.models import Classification, Exchange, ExtractionMethod, FilingStatus, utcnow
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -60,11 +60,21 @@ class FilingRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
     exchange: Mapped[Exchange] = mapped_column(Enum(Exchange, native_enum=False, length=10))
+    exchange_code: Mapped[str] = mapped_column(String(20))
     exchange_announcement_id: Mapped[str] = mapped_column(String(100))
     subject: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(String(200))
+    subcategory: Mapped[str | None] = mapped_column(String(200))
     announced_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     attachment_url: Mapped[str | None] = mapped_column(Text)
+    xbrl_url: Mapped[str | None] = mapped_column(Text)
+    raw: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    classification: Mapped[Classification] = mapped_column(
+        Enum(Classification, native_enum=False, length=20)
+    )
+    classification_reason: Mapped[str] = mapped_column(Text)
 
     # Indexed because the pipeline's main query is "give me filings in status X".
     status: Mapped[FilingStatus] = mapped_column(
@@ -74,7 +84,8 @@ class FilingRow(Base):
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
-    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("filings.id"))
+    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("filings.id"), index=True)
+    duplicate_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 

@@ -30,10 +30,19 @@ class Settings(BaseSettings):
     # Lower bound stops a typo like POLL_INTERVAL_SECONDS=1 from hammering the exchanges
     # (and getting our IP blocked).
     poll_interval_seconds: int = Field(default=60, ge=10)
-    nse_requests_per_minute: int = Field(default=20, gt=0)
+    # Per host of that exchange; 30/min = one request every 2 seconds.
+    nse_requests_per_minute: int = Field(default=30, gt=0)
     bse_requests_per_minute: int = Field(default=30, gt=0)
     http_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Tries per HTTP request (timeouts / 5xx / 429) before the request counts as failed.
+    http_max_attempts: int = Field(default=4, ge=1)
+    # After this many failed requests in a row, a host is paused for the cooldown.
+    circuit_breaker_threshold: int = Field(default=3, ge=1)
+    circuit_breaker_cooldown_seconds: float = Field(default=300.0, gt=0)
+    # Consecutive failures of one pipeline stage before a filing is marked FAILED.
     max_attempts: int = Field(default=3, ge=1)
+    # Two transcripts of one company announced within this many IST days are the same call.
+    dedup_window_days: int = Field(default=2, ge=0)
 
     # --- Paths / storage ---
     data_dir: Path = Path("data")
@@ -69,9 +78,9 @@ class Settings(BaseSettings):
         return self
 
     @property
-    def pdf_dir(self) -> Path:
-        """Where downloaded transcript PDFs are stored."""
-        return self.data_dir / "pdfs"
+    def raw_dir(self) -> Path:
+        """Downloaded transcript PDFs, as data/raw/<exchange>/<company>/<announcement>.pdf."""
+        return self.data_dir / "raw"
 
     @property
     def cache_dir(self) -> Path:
@@ -80,7 +89,7 @@ class Settings(BaseSettings):
 
     def ensure_dirs(self) -> None:
         """Create the runtime folders. Called at startup, never at import time."""
-        for directory in (self.data_dir, self.pdf_dir, self.cache_dir):
+        for directory in (self.data_dir, self.raw_dir, self.cache_dir):
             directory.mkdir(parents=True, exist_ok=True)
 
 

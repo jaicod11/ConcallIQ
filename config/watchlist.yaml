@@ -1,10 +1,14 @@
 # ConcallIQ watchlist: the companies whose concall transcripts we track.
 #
-# !! VERIFICATION STATUS: NOT YET VERIFIED !!
-# The NSE symbols, BSE scrip codes and ISINs below were filled in from memory.
-# Every ISIN passes the ISO 6166 check-digit test (so there are no single-character typos),
-# but that does NOT prove a code belongs to the company. All codes are
-# TO BE VERIFIED AGAINST LIVE EXCHANGE APIs IN PHASE 1. Update this header once done.
+# VERIFICATION STATUS (checked against the live exchange APIs on 2026-11-26):
+# - NSE symbols: all 8 valid; NSE's announcements API returned each company's own filings.
+# - BSE scrip codes: all 8 valid; BSE returned filings under the expected company name.
+# - ISINs: taken from NSE's `sm_isin` field. Three differed from the codes first written here
+#   from memory and were corrected: HDFC Bank, ICICI Bank and Sun Pharma (old values noted
+#   below). BSE's company-header endpoint refused our requests (HTTP 403), so the ISINs are
+#   confirmed by NSE only. The ingest stage logs `watchlist_isin_mismatch` if NSE ever reports
+#   a different ISIN again.
+# ISINs also pass the ISO 6166 check-digit test at load time.
 #
 # Fields:
 #   name            display name
@@ -17,13 +21,13 @@ companies:
   - name: HDFC Bank Ltd
     nse_symbol: HDFCBANK
     bse_scrip_code: "500180"
-    isin: INE040A01034
+    isin: INE040A01018  # corrected from NSE data; was INE040A01034
     sector: Banking
 
   - name: ICICI Bank Ltd
     nse_symbol: ICICIBANK
     bse_scrip_code: "532174"
-    isin: INE090A01021
+    isin: INE090A01013  # corrected from NSE data; was INE090A01021
     sector: Banking
 
   - name: Infosys Ltd
@@ -47,7 +51,7 @@ companies:
   - name: Sun Pharmaceutical Industries Ltd
     nse_symbol: SUNPHARMA
     bse_scrip_code: "524715"
-    isin: INE044A01036
+    isin: INE044A01028  # corrected from NSE data; was INE044A01036
     sector: Pharmaceuticals
 
   - name: Larsen & Toubro Ltd

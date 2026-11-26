@@ -6,11 +6,13 @@ from pydantic import ValidationError
 from concalliq.models import (
     ACTIVE_STATUSES,
     ALLOWED_TRANSITIONS,
+    Classification,
     DiscoveredFiling,
     Document,
     FilingStatus,
     InvalidTransitionError,
     check_transition,
+    initial_status,
     isin_check_digit_ok,
 )
 from tests.factories import IST, make_company, make_discovered_filing
@@ -99,3 +101,27 @@ def test_discovered_filing_requires_announcement_id() -> None:
 def test_document_sha256_must_be_lowercase_hex() -> None:
     with pytest.raises(ValidationError):
         Document(filing_id=1, path="pdfs/a.pdf", sha256="NOT-A-HASH", size_bytes=10)
+
+
+def test_duplicate_is_terminal_and_reachable_from_every_active_stage() -> None:
+    assert ALLOWED_TRANSITIONS[FilingStatus.DUPLICATE] == frozenset()
+    for status in ACTIVE_STATUSES:
+        check_transition(status, FilingStatus.DUPLICATE)  # does not raise
+
+
+def test_skipped_and_duplicate_are_different_statuses() -> None:
+    assert FilingStatus.SKIPPED is not FilingStatus.DUPLICATE
+
+
+@pytest.mark.parametrize(
+    ("classification", "status"),
+    [
+        (Classification.TRANSCRIPT, FilingStatus.DISCOVERED),
+        (Classification.AUDIO_ONLY, FilingStatus.AUDIO_ONLY),
+        (Classification.NOT_RELEVANT, FilingStatus.SKIPPED),
+    ],
+)
+def test_initial_status_per_classification(
+    classification: Classification, status: FilingStatus
+) -> None:
+    assert initial_status(classification) is status

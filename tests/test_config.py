@@ -100,9 +100,9 @@ def test_ensure_dirs_creates_runtime_folders(tmp_path: Path) -> None:
 
     settings.ensure_dirs()
 
-    assert settings.pdf_dir.is_dir()
+    assert settings.raw_dir.is_dir()
     assert settings.cache_dir.is_dir()
-    assert settings.pdf_dir.parent == settings.data_dir
+    assert settings.raw_dir.parent == settings.data_dir
 
 
 def test_get_settings_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

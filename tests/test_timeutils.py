@@ -1,0 +1,64 @@
+from datetime import UTC, date, datetime
+
+import pytest
+
+from concalliq.timeutils import (
+    IST,
+    as_ist,
+    fiscal_quarter,
+    fiscal_year,
+    ist_date,
+    ist_days_apart,
+    to_ist,
+)
+
+# 00:30 IST on 1 Oct 2026 is 19:00 UTC on 30 Sep 2026.
+JUST_AFTER_MIDNIGHT_IST = datetime(2026, 10, 1, 0, 30, tzinfo=IST)
+
+
+def test_just_after_midnight_ist_is_the_next_day_even_though_utc_says_otherwise() -> None:
+    as_utc = JUST_AFTER_MIDNIGHT_IST.astimezone(UTC)
+    assert as_utc.date() == date(2026, 9, 30)  # the trap
+
+    assert ist_date(as_utc) == date(2026, 10, 1)  # business logic sees 1 October
+    assert fiscal_quarter(ist_date(as_utc)) == 3  # Q3 (Oct-Dec), not Q2
+    assert fiscal_year(ist_date(as_utc)) == 2027
+
+
+def test_days_apart_uses_ist_calendar() -> None:
+    late_30_sep_ist = datetime(2026, 9, 30, 23, 0, tzinfo=IST)
+    # 1.5 hours apart, but on different Indian dates.
+    assert ist_days_apart(late_30_sep_ist, JUST_AFTER_MIDNIGHT_IST) == 1
+    # Same instant expressed in UTC gives the same answer.
+    assert ist_days_apart(late_30_sep_ist.astimezone(UTC), JUST_AFTER_MIDNIGHT_IST) == 1
+    assert ist_days_apart(JUST_AFTER_MIDNIGHT_IST, datetime(2026, 10, 1, 23, 59, tzinfo=IST)) == 0
+
+
+@pytest.mark.parametrize(
+    ("day", "fy", "quarter"),
+    [
+        (date(2026, 4, 1), 2027, 1),
+        (date(2026, 6, 30), 2027, 1),
+        (date(2026, 7, 1), 2027, 2),
+        (date(2026, 9, 30), 2027, 2),
+        (date(2026, 10, 1), 2027, 3),
+        (date(2026, 12, 31), 2027, 3),
+        (date(2027, 1, 1), 2027, 4),
+        (date(2027, 3, 31), 2027, 4),
+    ],
+)
+def test_indian_fiscal_calendar(day: date, fy: int, quarter: int) -> None:
+    assert fiscal_year(day) == fy
+    assert fiscal_quarter(day) == quarter
+
+
+def test_as_ist_attaches_india_time_to_exchange_wall_clock() -> None:
+    moment = as_ist(datetime(2026, 10, 28, 17, 38, 42))
+    assert moment.astimezone(UTC) == datetime(2026, 10, 28, 12, 8, 42, tzinfo=UTC)
+
+
+def test_naive_and_aware_inputs_are_checked() -> None:
+    with pytest.raises(ValueError, match="naive"):
+        to_ist(datetime(2026, 1, 1))
+    with pytest.raises(ValueError, match="naive"):
+        as_ist(datetime(2026, 1, 1, tzinfo=UTC))

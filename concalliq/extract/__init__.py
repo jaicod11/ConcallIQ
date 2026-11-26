@@ -1,1 +1,1 @@
-"""Extract stage: download transcript PDFs and turn them into clean text, OCR fallback (Phase 2)."""
+"""Extract stage: turn downloaded transcript PDFs into clean text, with OCR fallback (Phase 2)."""

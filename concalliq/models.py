@@ -7,7 +7,7 @@ Stages never pass ORM rows or raw dicts to each other, only these pydantic model
 import re
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 
 from pydantic import (
     AfterValidator,
@@ -126,8 +126,9 @@ class FilingStatus(StrEnum):
     EXTRACTED = "EXTRACTED"
     SUMMARIZED = "SUMMARIZED"
     FAILED = "FAILED"  # gave up after MAX_ATTEMPTS; manual reset puts it back to DISCOVERED
-    SKIPPED = "SKIPPED"  # not a transcript after all, or a duplicate of another filing
-    AUDIO_ONLY = "AUDIO_ONLY"  # company filed only an audio/video link, no transcript text
+    SKIPPED = "SKIPPED"  # not a transcript / irrelevant announcement
+    AUDIO_ONLY = "AUDIO_ONLY"  # only an audio/video recording link, no transcript text (yet)
+    DUPLICATE = "DUPLICATE"  # same document as `duplicate_of_id` (e.g. its NSE/BSE twin)
 
 
 # Statuses the pipeline still works on. Failures can only be recorded against these.
@@ -135,33 +136,27 @@ ACTIVE_STATUSES = frozenset(
     {FilingStatus.DISCOVERED, FilingStatus.DOWNLOADED, FilingStatus.EXTRACTED}
 )
 
-# Allowed status changes. SKIPPED / AUDIO_ONLY are reachable from every active stage because
-# we may only learn it late (e.g. a duplicate is spotted by PDF hash after download; an
-# "audio recording link" letter is only recognisable once its text is extracted).
+# From every active stage a filing may still turn out to be irrelevant, audio-only or a
+# duplicate, because we sometimes only learn that late: a duplicate can be spotted by
+# metadata before download, by PDF hash after download, or by quarter after extraction.
+_LATE_OUTCOMES = frozenset(
+    {
+        FilingStatus.SKIPPED,
+        FilingStatus.AUDIO_ONLY,
+        FilingStatus.DUPLICATE,
+        FilingStatus.FAILED,
+    }
+)
+
 ALLOWED_TRANSITIONS: dict[FilingStatus, frozenset[FilingStatus]] = {
-    FilingStatus.DISCOVERED: frozenset(
-        {
-            FilingStatus.DOWNLOADED,
-            FilingStatus.SKIPPED,
-            FilingStatus.AUDIO_ONLY,
-            FilingStatus.FAILED,
-        }
-    ),
-    FilingStatus.DOWNLOADED: frozenset(
-        {FilingStatus.EXTRACTED, FilingStatus.SKIPPED, FilingStatus.AUDIO_ONLY, FilingStatus.FAILED}
-    ),
-    FilingStatus.EXTRACTED: frozenset(
-        {
-            FilingStatus.SUMMARIZED,
-            FilingStatus.SKIPPED,
-            FilingStatus.AUDIO_ONLY,
-            FilingStatus.FAILED,
-        }
-    ),
+    FilingStatus.DISCOVERED: frozenset({FilingStatus.DOWNLOADED}) | _LATE_OUTCOMES,
+    FilingStatus.DOWNLOADED: frozenset({FilingStatus.EXTRACTED}) | _LATE_OUTCOMES,
+    FilingStatus.EXTRACTED: frozenset({FilingStatus.SUMMARIZED}) | _LATE_OUTCOMES,
     FilingStatus.SUMMARIZED: frozenset(),
     FilingStatus.FAILED: frozenset({FilingStatus.DISCOVERED}),  # manual reset / requeue
     FilingStatus.SKIPPED: frozenset(),
     FilingStatus.AUDIO_ONLY: frozenset(),
+    FilingStatus.DUPLICATE: frozenset(),
 }
 
 
@@ -178,20 +173,51 @@ def check_transition(current: FilingStatus, new: FilingStatus) -> None:
 # --------------------------------------------------------------------------- filings
 
 
-class DiscoveredFiling(BaseModel):
-    """What an ingest source emits: one announcement that looks like a concall transcript."""
+class RawAnnouncement(BaseModel):
+    """One exchange announcement, normalised so NSE and BSE look the same to the rest of the app."""
 
     model_config = ConfigDict(from_attributes=True)
 
     company_id: int
     exchange: Exchange
+    # The company's code on that exchange: NSE symbol ("INFY") or BSE scrip code ("500209").
+    exchange_code: str
     # The exchange's own id for the announcement. Together with `exchange` it is the dedupe key,
     # so re-polling the same announcement never creates a second row.
     exchange_announcement_id: str = Field(min_length=1)
     subject: str
+    description: str | None = None
     category: str | None = None
+    subcategory: str | None = None
+    # Exchanges publish IST; parsers attach IST and UtcTimestamp keeps the same instant as UTC.
     announced_at: UtcTimestamp
     attachment_url: str | None = None
+    xbrl_url: str | None = None
+    # The untouched record from the exchange, kept for debugging and for fields we don't model.
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class Classification(StrEnum):
+    TRANSCRIPT = "TRANSCRIPT"  # an earnings/analyst call transcript: process it
+    AUDIO_ONLY = "AUDIO_ONLY"  # recording link only, no transcript yet
+    NOT_RELEVANT = "NOT_RELEVANT"  # anything else (intimations, results, presentations, ...)
+
+
+class DiscoveredFiling(RawAnnouncement):
+    """An announcement plus the classifier's decision, ready to be stored."""
+
+    classification: Classification
+    # Human-readable "why", stored so every decision can be audited later.
+    classification_reason: str
+
+
+def initial_status(classification: Classification) -> FilingStatus:
+    """Only transcripts enter the pipeline; other announcements are stored already finished."""
+    return {
+        Classification.TRANSCRIPT: FilingStatus.DISCOVERED,
+        Classification.AUDIO_ONLY: FilingStatus.AUDIO_ONLY,
+        Classification.NOT_RELEVANT: FilingStatus.SKIPPED,
+    }[classification]
 
 
 class Filing(DiscoveredFiling):
@@ -202,10 +228,22 @@ class Filing(DiscoveredFiling):
     # Consecutive failed tries at the *current* stage; reset to 0 whenever the status moves on.
     attempts: int
     last_error: str | None
-    # Set when this is the NSE/BSE twin of a filing we already processed (status SKIPPED).
+    # Set when status is DUPLICATE: the canonical filing this one is a copy of, and why.
     duplicate_of_id: int | None
+    duplicate_reason: str | None
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
+
+
+class FilingSource(BaseModel):
+    """One place a transcript was published. A canonical filing lists itself + its duplicates."""
+
+    filing_id: int
+    exchange: Exchange
+    exchange_announcement_id: str
+    attachment_url: str | None
+    announced_at: UtcTimestamp
+    is_canonical: bool
 
 
 # --------------------------------------------------------------------------- stage outputs

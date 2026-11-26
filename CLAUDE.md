@@ -42,6 +42,7 @@ uv run pytest --cov --cov-report=term-missing
 uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
+uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # temporary: ingest once
 ```
 
 ## Design decisions already agreed with the user (don't re-litigate)
@@ -51,20 +52,42 @@ uv run python -m concalliq --help     # CLI
   `MAX_ATTEMPTS` consecutive failures → `FAILED` (terminal until a manual reset to `DISCOVERED`).
   `attempts` resets to 0 on every successful transition. Allowed edges live in
   `ALLOWED_TRANSITIONS` in `concalliq/models.py`; the Repository enforces them.
-- **NSE/BSE duplicates:** one `filings` row per exchange announcement, unique on
-  `(exchange, exchange_announcement_id)`. The later twin is detected by PDF `sha256` (unique in
-  `documents`) and marked `SKIPPED` with `duplicate_of_id` → the first filing.
+- **Every announcement is stored, classified.** One `filings` row per exchange announcement,
+  unique on `(exchange, exchange_announcement_id)`, so re-polling is idempotent. The rule-based
+  classifier (`concalliq/ingest/classifier.py`) stores `classification` + `classification_reason`.
+  TRANSCRIPT starts as `DISCOVERED`; AUDIO_ONLY is stored as status `AUDIO_ONLY`; NOT_RELEVANT as `SKIPPED`.
+- **SKIPPED ≠ DUPLICATE.** `SKIPPED` = not a transcript / irrelevant. `DUPLICATE` = same document
+  as `duplicate_of_id` (always the canonical filing, never a chain), with `duplicate_reason`.
+  Set it only via `Repository.mark_duplicate()`. `Repository.get_sources()` returns the canonical
+  filing plus its duplicates (exchange + URL), so later stages (summaries!) can list all sources.
+- **Dedup must not rely only on the PDF hash** (companies upload separately to NSE and BSE; bytes
+  can differ). Same document if EITHER the SHA-256 matches OR same company + both TRANSCRIPT +
+  announced within `DEDUP_WINDOW_DAYS` (2) on the IST calendar. Once Phase 2 knows each
+  transcript's quarter, the metadata rule must also require the same quarter (`ingest/dedup.py`).
+  Metadata check runs before download (no download for a known copy); hash check after.
+  Only downloaded-or-later transcripts can be canonical, so a copy whose download keeps failing
+  never swallows the other exchange's copy. The earliest successfully downloaded copy wins.
 - **Logging:** structlog over stdlib logging (`concalliq/logging.py`), console or JSON lines
   (`LOG_FORMAT`). Log events as `log.info("event_name", key=value)`.
 - **CLI:** Typer, in `concalliq/__main__.py`.
 - **DB:** SQLite file in `DATA_DIR`, async SQLAlchemy + aiosqlite, `create_all` at startup (no
   Alembic). On schema changes during development, delete `data/concalliq.db`.
-- **Time:** every timestamp is tz-aware UTC. Pydantic models use `UtcTimestamp` (rejects naive,
-  converts e.g. IST → UTC on construction); the DB column type `UTCDateTime` stores/returns UTC.
-  Convert to IST only for display.
+- **Time:** every timestamp is *stored* tz-aware UTC. Pydantic models use `UtcTimestamp` (rejects
+  naive, converts e.g. IST → UTC on construction); the DB column type `UTCDateTime` stores/returns
+  UTC. But anything **date-based for business logic** (call date, fiscal quarter/year, the dedup
+  window) is computed on the **Asia/Kolkata** calendar via `concalliq/timeutils.py`
+  (`ist_date`, `ist_days_apart`, `fiscal_year`, `fiscal_quarter`). Never use `.date()` on a UTC
+  datetime for business logic: 00:30 IST on 1 Oct is still 30 Sep in UTC.
+- **Exchange API facts (verified live 2026-11-26)** are documented in the docstrings of
+  `concalliq/ingest/nse.py` and `bse.py`. Key ones: the NSE API worked without cookies while the
+  homepage returned 403, so cookies are refreshed only on a 401/403; NSE's category is unreliable;
+  BSE's HEADLINE can carry the real subject; BSE has an "Earnings Call Transcript" subcategory.
+- **HTTP politeness:** all exchange traffic goes through `ingest/http.py` `PoliteHttp`
+  (per-host rate limit, tenacity retries with backoff/Retry-After, circuit breaker).
 - **Watchlist:** `config/watchlist.yaml`, loaded by `concalliq/watchlist.py`. ISINs are
-  check-digit validated. Codes were filled in from memory and must be verified against live
-  exchange APIs in Phase 1.
+  check-digit validated. Symbols and scrip codes were verified live in Phase 1; ISINs come from
+  NSE's `sm_isin` (BSE's header API returned 403). The NSE parser logs `watchlist_isin_mismatch`
+  if they drift.
 
 ## Conventions
 
@@ -73,4 +96,8 @@ uv run python -m concalliq --help     # CLI
 - The Repository returns pydantic models, never ORM rows; each method is its own transaction.
 - Test helpers live in `tests/factories.py` (don't import from `conftest.py`). Tests build
   `Settings(_env_file=None, ...)` so a developer's real `.env` never leaks in.
+- Parser tests use **real** exchange responses saved in `tests/fixtures/` (records unmodified,
+  just a subset). When an exchange changes its API, refresh fixtures from a live probe.
+- Tests must not depend on today's date: pin it (e.g. monkeypatch `ist_today`) when a code path
+  computes a window from "now".
 - Runtime files go under `DATA_DIR` (gitignored). Sample outputs for the README go in `samples/` (committed).
