@@ -25,12 +25,13 @@ from concalliq.dedup import find_metadata_duplicate, hash_match_reason
 from concalliq.ingest.base import ExchangeClient
 from concalliq.ingest.bse import BseClient
 from concalliq.ingest.classifier import classify
-from concalliq.ingest.downloader import Downloader
-from concalliq.ingest.errors import FetchError, IngestError
-from concalliq.ingest.http import build_http
+from concalliq.ingest.errors import IngestError
 from concalliq.ingest.nse import NseClient
 from concalliq.logging import get_logger
 from concalliq.models import Company, DiscoveredFiling, Document, Exchange, Filing, FilingStatus
+from concalliq.net.download import Downloader
+from concalliq.net.errors import FetchError, NetError
+from concalliq.net.http import build_http
 from concalliq.storage import Repository
 
 log = get_logger(__name__)
@@ -87,7 +88,7 @@ class IngestService:
         for client in self._clients.values():
             try:
                 announcements = await client.fetch_announcements(start, end, company)
-            except IngestError as exc:
+            except (IngestError, NetError) as exc:
                 # One exchange being down must not stop the other exchange or other companies.
                 message = f"{client.exchange} {company.name}: could not fetch announcements: {exc}"
                 log.warning(
@@ -145,7 +146,7 @@ class IngestService:
                 filing.exchange, _company_key(company), filing.exchange_announcement_id
             )
             downloaded = await self._downloader.download(dest, lambda: client.fetch_attachment(url))
-        except IngestError as exc:
+        except (IngestError, NetError) as exc:
             updated = await self._repo.record_failure(
                 filing.id, f"download failed: {exc}", max_attempts=self._max_attempts
             )
@@ -214,7 +215,14 @@ async def open_ingest_service(settings: Settings, repo: Repository) -> AsyncIter
     ):
         yield IngestService(
             repo,
-            [NseClient(nse_http), BseClient(bse_http)],
+            [
+                NseClient(nse_http, base_url=settings.nse_base_url),
+                BseClient(
+                    bse_http,
+                    api_base_url=settings.bse_api_base_url,
+                    site_base_url=settings.bse_site_base_url,
+                ),
+            ],
             Downloader(settings.raw_dir),
             data_dir=settings.data_dir,
             max_attempts=settings.max_attempts,

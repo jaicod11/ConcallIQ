@@ -1,4 +1,4 @@
-"""Polite HTTP layer shared by the exchange clients.
+"""Polite HTTP layer, shared by the exchange clients, company-website downloads and others.
 
 Every GET goes through, in order:
   1. circuit breaker: if this host failed too often recently, fail fast instead of calling it;
@@ -30,8 +30,8 @@ from tenacity import (
 )
 
 from concalliq.config import Settings
-from concalliq.ingest.errors import CircuitOpenError, FetchError, RetryableStatusError
 from concalliq.logging import get_logger
+from concalliq.net.errors import CircuitOpenError, FetchError, RetryableStatusError
 
 log = get_logger(__name__)
 

@@ -19,7 +19,14 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
-from concalliq.models import Classification, Exchange, ExtractionMethod, FilingStatus, utcnow
+from concalliq.models import (
+    Classification,
+    DocumentSource,
+    Exchange,
+    ExtractionMethod,
+    FilingStatus,
+    utcnow,
+)
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -114,6 +121,10 @@ class DocumentRow(Base):
     sha256: Mapped[str] = mapped_column(String(64), unique=True)
     size_bytes: Mapped[int] = mapped_column(Integer)
     downloaded_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    source: Mapped[DocumentSource] = mapped_column(
+        Enum(DocumentSource, native_enum=False, length=20), default=DocumentSource.EXCHANGE
+    )
+    source_url: Mapped[str | None] = mapped_column(Text)
 
 
 class TranscriptRow(Base):
@@ -151,3 +162,4 @@ class SummaryRow(Base):
     generated_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # The full ConcallSummary as JSON, so its fields can evolve without a schema change.
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    markdown: Mapped[str] = mapped_column(Text, default="")

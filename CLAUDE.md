@@ -44,6 +44,7 @@ uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
 uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # temporary: ingest once
 uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # temporary: extract
+uv run python -m concalliq summarize <filing_id> | --pending          # temporary: summarise
 ```
 
 ## Design decisions already agreed with the user (don't re-litigate)
@@ -76,6 +77,23 @@ uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # tempora
      different quarter -> both kept.
   Only downloaded-or-later transcripts can be canonical at ingest, so a copy whose download keeps
   failing never swallows the other exchange's copy.
+- **Lost canonicals hand over to a copy.** Whenever a canonical filing ends SKIPPED or FAILED (any
+  stage), `Repository._promote_next_copy` moves its best DUPLICATE (other exchange first, then
+  oldest) back to DISCOVERED as the new canonical and re-points the remaining copies to it, with
+  "promoted to canonical: ..." in `status_reason`. SUPERSEDED filings (older versions) are not
+  promoted. `status_reason` is only overwritten when a transition brings a new reason.
+- **Cover letters that link to the transcript** (Maruti, L&T): when the sanity check finds a short
+  document, `extract/links.py` collects its URLs (link annotations *and* plain text; they can
+  differ) and keeps transcript-looking ones (transcript/earnings call wording in the URL or nearby
+  text, or a PDF on a domain the letter names). Each is fetched once through the polite HTTP
+  layer with PDF validation; a real PDF replaces the letter as the filing's document
+  (`Document.source=company_website`, `source_url`), the exchange URL stays on the filing. HTML
+  pages are never crawled: the filing becomes SKIPPED "transcript only on company website: <url>".
+  Both Maruti and L&T link to HTML pages (verified live 2026-11-26).
+- **Sessions:** each `Turn` has `session` (earnings_call / media_call / unknown) from the call title
+  lines inside the PDF (Infosys and ICICI Bank file a media call and an earnings call together).
+  Summaries treat the earnings call as the main content; media-call Q&A is attributed to the
+  journalist and outlet.
 - **Logging:** structlog over stdlib logging (`concalliq/logging.py`), console or JSON lines
   (`LOG_FORMAT`). Log events as `log.info("event_name", key=value)`.
 - **CLI:** Typer, in `concalliq/__main__.py`.
@@ -100,8 +118,30 @@ uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # tempora
   FAILED immediately with "brew install tesseract". Not a transcript (cover letter, presentation,
   no turns) -> SKIPPED with reason. Canonical transcripts are written to
   `data/text/<company>/FYxx-Qn.txt`; results (incl. turns, warnings) are stored in `transcripts`.
-- **HTTP politeness:** all exchange traffic goes through `ingest/http.py` `PoliteHttp`
-  (per-host rate limit, tenacity retries with backoff/Retry-After, circuit breaker).
+- **Summarize stage** (`concalliq/summarize/`): map-reduce even though the context window is big
+  (the assignment tests it; per-chunk extraction gives quote-level evidence). Chunks follow speaker
+  turns (Q&A kept together, sessions never mixed, previous turn's end as read-only context).
+  Map: candidates with verbatim evidence + speaker; reduce: merge, 5-8 Q&A, TL;DR only from merged
+  items (`based_on` ids), tone. **Grounding is checked in code** (`verify.py`), against the same
+  cleaned text as data/text/ and normalised with `textnorm.py`: quote not found -> drop; numbers
+  must appear in the item's quotes (else flag) or the transcript (else drop); TL;DR must cite kept
+  items. Never let the LLM judge its own grounding. Only canonical EXTRACTED filings are summarised.
+- **LLM rules:** temperature 0, JSON-schema structured output validated with pydantic, one retry
+  with the validation error, then FAILED. Thinking level per step (`GEMINI_MAP_THINKING_LEVEL`=low,
+  `GEMINI_REDUCE_THINKING_LEVEL`=medium). Client-side RPM limiter + backoff honouring Gemini's
+  retryDelay. Token usage logged per call (`llm_call`) and summed in `meta.tokens`. Validated
+  answers cached on disk (`data/cache/llm`, keyed by prompt version, model, step, thinking level,
+  prompts, schema). **Bump `PROMPT_VERSION` in `summarize/prompts.py` when prompts change.**
+  Unit tests use `FakeLLMClient`; the Gemini client is tested against a stand-in SDK object.
+- **Summary schema** = the assignment's field names, in `models.py` (`ConcallSummary`, the
+  contract with the serve stage); `summarize/schema.py` holds the LLM-facing map/reduce shapes.
+  Saved to `data/summaries/<company>/FYxx-Qn.{json,md}` and the `summaries` table (JSON + Markdown).
+- **Shared, non-stage modules** any stage may import: `models.py`, `storage/`, `dedup.py`,
+  `timeutils.py`, `textnorm.py` (unicode clean-up used by extract *and* by summary grounding),
+  `net/` (polite HTTP + PDF download), `config.py`, `logging.py`.
+- **HTTP politeness:** all outbound HTTP goes through `net/http.py` `PoliteHttp` (per-host rate
+  limit, tenacity retries with backoff/Retry-After, circuit breaker, follows redirects). Exchange
+  base URLs are settings (`NSE_BASE_URL`, `BSE_API_BASE_URL`, `BSE_SITE_BASE_URL`).
 - **Watchlist:** `config/watchlist.yaml`, loaded by `concalliq/watchlist.py`. ISINs are
   check-digit validated. Symbols and scrip codes were verified live; ISINs come from NSE's
   `sm_isin` (BSE's header API returned 403). The NSE parser logs `watchlist_isin_mismatch` if they

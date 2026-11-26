@@ -176,3 +176,16 @@ def test_extract_command_by_filing_id_updates_the_database(
     again = runner.invoke(app, ["extract", filing_id])  # already done: shows stored result
     assert "showing the stored result" in again.output
     assert runner.invoke(app, ["extract", "--pending"]).exit_code == 0  # nothing left: fine
+
+
+# ------------------------------------------------------------------ summarize (temporary command)
+
+
+def test_summarize_without_api_key_stops_with_a_clear_message(cli_env: Path) -> None:
+    result = runner.invoke(app, ["summarize", "--pending"])
+    assert result.exit_code == 2
+    assert "GEMINI_API_KEY is not set" in result.output
+
+
+def test_summarize_needs_a_target(cli_env: Path) -> None:
+    assert runner.invoke(app, ["summarize"]).exit_code == 2

@@ -20,21 +20,21 @@ from datetime import date, datetime
 from typing import Any
 
 from concalliq.ingest.base import clean_text, require_saved
-from concalliq.ingest.errors import FetchError, UnexpectedPayloadError
-from concalliq.ingest.http import PoliteHttp
+from concalliq.ingest.errors import UnexpectedPayloadError
 from concalliq.logging import get_logger
 from concalliq.models import Company, Exchange, RawAnnouncement
+from concalliq.net.errors import FetchError
+from concalliq.net.http import PoliteHttp
 from concalliq.timeutils import as_ist
 
 log = get_logger(__name__)
 
-HOME_URL = "https://www.nseindia.in/"
-ANNOUNCEMENTS_URL = "https://www.nseindia.in/api/corporate-announcements"
-_REFERER = "https://www.nseindia.in/companies-listing/corporate-filings-announcements"
+# The default base URL; configurable as NSE_BASE_URL because NSE has moved domains before.
+DEFAULT_BASE_URL = "https://www.nseindia.in"
+HOME_URL = f"{DEFAULT_BASE_URL}/"
+ANNOUNCEMENTS_URL = f"{DEFAULT_BASE_URL}/api/corporate-announcements"
 
-_API_HEADERS = {"Accept": "application/json, text/plain, */*", "Referer": _REFERER}
 _PAGE_HEADERS = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
-_PDF_HEADERS = {"Accept": "application/pdf,*/*", "Referer": HOME_URL}
 
 # "<Company> has informed the Exchange regarding '<subject>'." / "... about <subject>"
 _SUBJECT_RE = re.compile(r"has informed the Exchange (?:regarding|about)\s+(?P<subject>.+)$", re.I)
@@ -43,8 +43,14 @@ _SUBJECT_RE = re.compile(r"has informed the Exchange (?:regarding|about)\s+(?P<s
 class NseClient:
     exchange = Exchange.NSE
 
-    def __init__(self, http: PoliteHttp) -> None:
+    def __init__(self, http: PoliteHttp, *, base_url: str = DEFAULT_BASE_URL) -> None:
         self._http = http
+        base_url = base_url.rstrip("/")
+        self._home_url = f"{base_url}/"
+        self._announcements_url = f"{base_url}/api/corporate-announcements"
+        referer = f"{base_url}/companies-listing/corporate-filings-announcements"
+        self._api_headers = {"Accept": "application/json, text/plain, */*", "Referer": referer}
+        self._pdf_headers = {"Accept": "application/pdf,*/*", "Referer": self._home_url}
 
     async def fetch_announcements(
         self, start: date, end: date, company: Company
@@ -57,13 +63,17 @@ class NseClient:
             "to_date": end.strftime("%d-%m-%Y"),
             "symbol": company.nse_symbol,
         }
-        response = await self._http.get(ANNOUNCEMENTS_URL, params=params, headers=_API_HEADERS)
+        response = await self._http.get(
+            self._announcements_url, params=params, headers=self._api_headers
+        )
         if response.status_code in (401, 403):
             # NSE's bot protection sometimes wants fresh cookies from a normal page visit.
             # The homepage may itself answer 403 while still setting cookies, so ignore its status.
             log.info("nse_refreshing_cookies", status=response.status_code)
-            await self._http.get(HOME_URL, headers=_PAGE_HEADERS)
-            response = await self._http.get(ANNOUNCEMENTS_URL, params=params, headers=_API_HEADERS)
+            await self._http.get(self._home_url, headers=_PAGE_HEADERS)
+            response = await self._http.get(
+                self._announcements_url, params=params, headers=self._api_headers
+            )
         if response.status_code != 200:
             raise FetchError(
                 f"NSE announcements for {company.nse_symbol}: HTTP {response.status_code}"
@@ -76,7 +86,7 @@ class NseClient:
         return parse_announcements(payload, company)
 
     async def fetch_attachment(self, url: str) -> bytes:
-        response = await self._http.get(url, headers=_PDF_HEADERS)
+        response = await self._http.get(url, headers=self._pdf_headers)
         if response.status_code != 200:
             raise FetchError(f"NSE attachment: HTTP {response.status_code} for {url}")
         return response.content

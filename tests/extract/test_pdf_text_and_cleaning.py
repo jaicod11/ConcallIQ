@@ -5,9 +5,10 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from concalliq.extract.cleaning import clean_pages, continues, join_lines, normalise_text
+from concalliq.extract.cleaning import clean_pages, continues, join_lines
 from concalliq.extract.errors import UnreadablePdfError
 from concalliq.extract.pdf_text import read_pages
+from concalliq.textnorm import normalise_text
 from tests.extract.pdfs import flow_paragraphs, lines_pdf, two_column_pdf
 
 
@@ -167,3 +168,17 @@ def test_continuation_across_page_break(previous: str, following: str, expected:
 )
 def test_normalise_text(raw: str, clean: str) -> None:
     assert normalise_text(raw) == clean
+
+
+def test_footer_with_slightly_varying_position_is_still_removed(tmp_path: Path) -> None:
+    """Infosys' footer sits at y=758.8 on some pages and y=760.1 on others."""
+    document = pymupdf.open()
+    for number in range(6):
+        page = document.new_page()
+        page.insert_text((72, 100), f"Speech on page {number} about growth number {number}.")
+        footer_y = 758.8 if number % 2 else 760.1
+        page.insert_text((72, footer_y), f"External Document 2025 Infosys Limited {number}")
+    path = tmp_path / "jitter.pdf"
+    document.save(path)
+
+    assert not any("External Document" in p for p in cleaned(path))

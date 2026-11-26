@@ -8,24 +8,35 @@ from typing import Any
 
 import httpx
 
-from concalliq.ingest.http import CircuitBreaker, HostRateLimiter, PoliteHttp
 from concalliq.models import (
     CallDateSource,
     Classification,
     Company,
+    ConcallSummary,
     DiscoveredFiling,
+    Evidence,
     Exchange,
     ExtractedTranscript,
     ExtractionMethod,
     Filing,
     FilingStatus,
+    KeyMetric,
+    NotableQA,
     QuarterSource,
     RawAnnouncement,
+    SegmentNote,
     SpeakerRole,
+    SummaryMeta,
+    SummaryPoint,
+    SummarySource,
+    TldrLine,
+    Tone,
     TranscriptMetadata,
     Turn,
+    VerificationStats,
     utcnow,
 )
+from concalliq.net.http import CircuitBreaker, HostRateLimiter, PoliteHttp
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -128,6 +139,85 @@ def make_transcript(filing_id: int | None = 1, **overrides: object) -> Extracted
     }
     fields.update(overrides)
     return ExtractedTranscript.model_validate(fields)
+
+
+def make_summary(filing_id: int = 1, **overrides: object) -> ConcallSummary:
+    """A small verified-looking summary (one item per section, a TL;DR line, tone)."""
+    quote = Evidence(
+        quote="Revenue for the quarter grew 8% year-on-year to ₹1,234 crore", speaker="Ravi Kumar"
+    )
+    fields: dict[str, object] = {
+        "filing_id": filing_id,
+        "company": "Acme Industries Limited",
+        "scrip_code": "500209",
+        "nse_symbol": "INFY",
+        "quarter": "Q2 FY27",
+        "call_date": date(2026, 10, 20),
+        "source": "NSE",
+        "source_url": "https://nsearchives.nseindia.in/corporate/ACME_transcript.pdf",
+        "tldr": [TldrLine(text="Revenue grew 8% YoY to ₹1,234 crore.", based_on=["km1"])],
+        "management_commentary": [
+            SummaryPoint(id="mc1", text="Demand stayed strong in core markets.", evidence=[quote])
+        ],
+        "guidance": [
+            SummaryPoint(id="g1", text="FY27 revenue growth of 10% to 12%.", evidence=[quote])
+        ],
+        "segment_performance": [
+            SegmentNote(
+                id="seg1", segment="Domestic", notes="Better operating leverage.", evidence=[quote]
+            )
+        ],
+        "key_metrics": [
+            KeyMetric(
+                id="km1",
+                metric="Revenue",
+                value="₹1,234 crore",
+                period="Q2 FY27",
+                unit="₹ crore",
+                context="up 8% YoY",
+                evidence=[quote],
+            )
+        ],
+        "notable_qa": [
+            NotableQA(
+                id="qa1",
+                question="What drove margins?",
+                answer="Lower input costs.",
+                asked_by="Priya Shah (Example Securities)",
+                evidence=[quote],
+            )
+        ],
+        "risks": [
+            SummaryPoint(id="r1", text="Export slowdown could weigh on volumes.", evidence=[quote])
+        ],
+        "sources": [
+            SummarySource(
+                kind="exchange_filing",
+                exchange=Exchange.NSE,
+                filing_id=filing_id,
+                url="https://nsearchives.nseindia.in/corporate/ACME_transcript.pdf",
+            ),
+            SummarySource(
+                kind="exchange_filing",
+                exchange=Exchange.BSE,
+                filing_id=filing_id + 1,
+                url="https://www.bseindia.com/xml-data/corpfiling/AttachLive/x.pdf",
+                note="duplicate",
+            ),
+        ],
+        "tone": Tone(label="positive", score=0.4, rationale="Growth and margins improved."),
+        "meta": SummaryMeta(
+            model="fake-model",
+            prompt_version="v1",
+            chunk_count=2,
+            llm_calls=3,
+            generated_at=datetime(2026, 11, 26, 12, 0, tzinfo=IST),
+            transcript_sha256="0" * 64,
+            verification=VerificationStats(kept=8, dropped=1, flagged=0),
+        ),
+    }
+    fields.update(overrides)
+    return ConcallSummary.model_validate(fields)
 
 
 class FakeSleep:

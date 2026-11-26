@@ -4,8 +4,8 @@ import httpx
 import pytest
 import respx
 
-from concalliq.ingest.errors import CircuitOpenError, FetchError, RetryableStatusError
-from concalliq.ingest.http import (
+from concalliq.net.errors import CircuitOpenError, FetchError, RetryableStatusError
+from concalliq.net.http import (
     MAX_RETRY_AFTER_SECONDS,
     CircuitBreaker,
     HostRateLimiter,

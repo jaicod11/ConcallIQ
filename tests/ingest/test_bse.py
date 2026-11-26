@@ -13,7 +13,8 @@ from concalliq.ingest.bse import (
     BseClient,
     parse_page,
 )
-from concalliq.ingest.errors import FetchError, UnexpectedPayloadError
+from concalliq.ingest.errors import UnexpectedPayloadError
+from concalliq.net.errors import FetchError
 from tests.factories import load_fixture, make_company, make_http
 
 INFY = make_company(id=1)
@@ -192,3 +193,13 @@ async def test_pagination_has_a_safety_cap() -> None:
     )
     await BseClient(make_http()).fetch_announcements(date(2026, 10, 1), date(2026, 10, 2), INFY)
     assert route.call_count == MAX_PAGES
+
+
+def test_site_base_url_is_configurable_for_attachments() -> None:
+    page = parse_page(
+        load_fixture("bse_announcements_500209.json"), INFY, site_base_url="https://bse.example"
+    )
+    urls = [a.attachment_url for a in page.announcements if a.attachment_url]
+    assert urls and all(
+        u.startswith("https://bse.example/xml-data/corpfiling/AttachLive/") for u in urls
+    )

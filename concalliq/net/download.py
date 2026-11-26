@@ -15,9 +15,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from concalliq.ingest.errors import NotAPdfError
 from concalliq.logging import get_logger
 from concalliq.models import Exchange
+from concalliq.net.errors import NotAPdfError
 
 log = get_logger(__name__)
 

@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from concalliq.ingest.downloader import Downloader
-from concalliq.ingest.errors import FetchError
 from concalliq.ingest.service import IngestService
 from concalliq.models import Company, Exchange, FilingStatus, RawAnnouncement
+from concalliq.net.download import Downloader
+from concalliq.net.errors import FetchError
 from concalliq.storage import Repository
 from tests.factories import IST, FakeExchangeClient, make_raw_announcement, pdf_bytes
 

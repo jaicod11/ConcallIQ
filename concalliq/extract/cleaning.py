@@ -16,11 +16,12 @@ line), or before a line that starts with "Name:".
 
 import math
 import re
-import unicodedata
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from statistics import median
 
 from concalliq.extract.pdf_text import Line, PageText
+from concalliq.textnorm import normalise_text
 
 # Header/footer search zones, as fractions of the page height.
 _TOP_ZONE = 0.18
@@ -28,8 +29,9 @@ _BOTTOM_ZONE = 0.12
 # A repeated edge line must appear on at least this share of pages (and on 3+ pages).
 _REPEAT_SHARE = 0.5
 _MIN_PAGES_FOR_REPEATS = 3
-# Positions are compared in bins of this many points, so tiny offsets still match.
-_Y_BIN = 6.0
+# A repeated line must sit within this many points of its usual position. (Not fixed bins:
+# Infosys' footer is at y=758.8 on some pages and 760.1 on others, which straddled a bin edge.)
+_Y_TOLERANCE = 6.0
 
 _PAGE_NUMBER = re.compile(
     r"^(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?$|^[-–—]\s*\d{1,4}\s*[-–—]$", re.I
@@ -41,70 +43,15 @@ _STARTS_WITH_LABEL = re.compile(r"^[A-Z][A-Za-z.'&\- ]{1,60}(?:\s[–-]\s[^:]{1,
 _LABEL_ONLY = re.compile(r"^[A-Z][A-Za-z.'&\-]*(?:\s+[A-Za-z.'&\-–]+){0,5}\s*:$")
 _CONNECTOR_WORDS = {"of", "and", "&", "the", "for", "-", "–", "de", "da", "van", "von"}
 
-# A broken font maps the "ff" ligature to U+01AF ("Ư"). Every case in the TCS transcript
-# fits: "OƯicer" = Officer, "eƯiciency" = efficiency, "diƯerent" = different, "oƯ" = off.
-_BROKEN_FF = re.compile(r"(?<=[A-Za-z])\u01af|\u01af(?=[a-z])")
-_CHARACTER_FIXES = str.maketrans(
-    {
-        "‘": "'",
-        "’": "'",
-        "‚": "'",
-        "‛": "'",
-        "“": '"',
-        "”": '"',
-        "„": '"',
-        "­": "",  # soft hyphen: only marks where a word *may* break
-        "​": "",  # zero-width characters
-        "‌": "",
-        "‍": "",
-        "﻿": "",
-        "": "•",  # private-use bullet from the Symbol font
-    }
-)
-
 # Endings that are clearly the tail of a word split across lines ("manage-" + "ment").
 # Anything else after a line-end hyphen is treated as a real compound ("year-" + "on-year",
 # "non-" + "performing"), because these Word-exported PDFs are not auto-hyphenated.
-_WORD_ENDINGS = frozenset(
-    [
-        "ment",
-        "ments",
-        "tion",
-        "tions",
-        "sion",
-        "sions",
-        "ation",
-        "ations",
-        "ing",
-        "ings",
-        "ness",
-        "ity",
-        "ities",
-        "ance",
-        "ances",
-        "ence",
-        "ences",
-        "able",
-        "ible",
-        "ally",
-        "ive",
-        "ives",
-        "ure",
-        "ures",
-        "ise",
-        "ize",
-        "ised",
-        "ized",
-        "ising",
-        "izing",
-        "ous",
-        "ful",
-        "less",
-        "ship",
-        "ated",
-        "ately",
-    ]
+_WORD_ENDING_LIST = (
+    "ment ments tion tions sion sions ation ations ing ings ness ity ities ance ances ence "
+    "ences able ible ally ive ives ure ures ise ize ised ized ising izing ous ful less ship "
+    "ated ately"
 )
+_WORD_ENDINGS = frozenset(_WORD_ENDING_LIST.split())
 
 
 @dataclass
@@ -114,14 +61,6 @@ class CleanResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def normalise_text(text: str) -> str:
-    """Unicode clean-up of one line; no words are added, removed or reordered."""
-    text = unicodedata.normalize("NFKC", text)  # ligatures, non-breaking spaces, "…" -> "..."
-    text = _BROKEN_FF.sub("ff", text)
-    text = text.translate(_CHARACTER_FIXES)
-    return " ".join(text.split())
-
-
 def clean_pages(pages: list[PageText]) -> CleanResult:
     repeated = find_repeated_edge_lines(pages)
     result = CleanResult(paragraphs=[])
@@ -129,7 +68,7 @@ def clean_pages(pages: list[PageText]) -> CleanResult:
         kept: list[Line] = []
         for line in page.lines:
             if _in_edge_zone(line, page) and (
-                _edge_key(line) in repeated or _PAGE_NUMBER.match(line.text.strip())
+                _is_repeated(line, repeated) or _PAGE_NUMBER.match(line.text.strip())
             ):
                 result.removed_lines += 1
                 continue
@@ -148,22 +87,40 @@ def clean_pages(pages: list[PageText]) -> CleanResult:
     return result
 
 
-def find_repeated_edge_lines(pages: list[PageText]) -> set[tuple[str, int]]:
-    """(normalised text, position bin) of lines that repeat near the top/bottom of many pages."""
+def find_repeated_edge_lines(pages: list[PageText]) -> dict[str, float]:
+    """Lines that repeat near the top/bottom of many pages: {normalised text: usual y position}.
+
+    A line counts on a page if it is within _Y_TOLERANCE of the text's median position, so a
+    speaker name that happens to start several pages (at varying heights) is not a header.
+    """
     if len(pages) < _MIN_PAGES_FOR_REPEATS:
-        return set()
-    counts: Counter[tuple[str, int]] = Counter()
+        return {}
+    positions: dict[str, list[float]] = defaultdict(list)
     for page in pages:
-        keys = {_edge_key(line) for line in page.lines if _in_edge_zone(line, page)}
-        counts.update(key for key in keys if key[0])
+        seen: set[str] = set()
+        for line in page.lines:
+            text = _edge_text(line)
+            if text and text not in seen and _in_edge_zone(line, page):
+                seen.add(text)
+                positions[text].append(line.y0)
     needed = max(_MIN_PAGES_FOR_REPEATS, math.ceil(_REPEAT_SHARE * len(pages)))
-    return {key for key, count in counts.items() if count >= needed}
+    repeated: dict[str, float] = {}
+    for text, ys in positions.items():
+        usual = median(ys)
+        if sum(abs(y - usual) <= _Y_TOLERANCE for y in ys) >= needed:
+            repeated[text] = usual
+    return repeated
 
 
-def _edge_key(line: Line) -> tuple[str, int]:
+def _is_repeated(line: Line, repeated: dict[str, float]) -> bool:
+    usual = repeated.get(_edge_text(line))
+    return usual is not None and abs(line.y0 - usual) <= _Y_TOLERANCE
+
+
+def _edge_text(line: Line) -> str:
     # Digits are dropped so "Page 3 of 25" and "Page 4 of 25" are the same header.
     text = re.sub(r"\d+", "", normalise_text(line.text).lower())
-    return " ".join(text.split()), round(line.y0 / _Y_BIN)
+    return " ".join(text.split())
 
 
 def _in_edge_zone(line: Line, page: PageText) -> bool:

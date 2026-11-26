@@ -6,7 +6,6 @@ from sqlalchemy.exc import IntegrityError
 from concalliq.models import (
     Classification,
     Company,
-    ConcallSummary,
     Document,
     Exchange,
     Filing,
@@ -14,7 +13,13 @@ from concalliq.models import (
     InvalidTransitionError,
 )
 from concalliq.storage import NotFoundError, Repository
-from tests.factories import IST, make_company, make_discovered_filing, make_transcript
+from tests.factories import (
+    IST,
+    make_company,
+    make_discovered_filing,
+    make_summary,
+    make_transcript,
+)
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -572,28 +577,115 @@ async def test_transition_can_record_a_reason(repo: Repository, company: Company
 
 async def test_summary_round_trip_and_replace(repo: Repository, company: Company) -> None:
     filing_id = await _filing_id(repo, company)
-    v1 = ConcallSummary(filing_id=filing_id, model="m", prompt_version="v1", markdown="# One")
-    v2 = ConcallSummary(filing_id=filing_id, model="m", prompt_version="v2", markdown="# Two")
+    v1 = make_summary(filing_id)
+    v2 = make_summary(filing_id, tldr=[])
 
-    await repo.save_summary(v1)
+    await repo.save_summary(v1, "# One")
     assert await repo.get_summary(filing_id) == v1
+    assert await repo.get_summary_markdown(filing_id) == "# One"
 
-    await repo.save_summary(v2)  # re-summarised: replaces, never two rows
+    await repo.save_summary(v2, "# Two")  # re-summarised: replaces, never two rows
     assert await repo.get_summary(filing_id) == v2
+    assert await repo.get_summary_markdown(filing_id) == "# Two"
 
 
 async def test_missing_summary_is_none(repo: Repository) -> None:
     assert await repo.get_summary(1) is None
+    assert await repo.get_summary_markdown(1) is None
 
 
-async def test_timestamps_from_any_timezone_are_accepted(
+# ---------------------------------------------------------------------- promoting copies
+
+
+async def _canonical_with_copies(repo: Repository, company: Company) -> tuple[Filing, ...]:
+    """BSE canonical (downloaded) with three DUPLICATE copies: NSE older, NSE newer, BSE."""
+    assert company.id is not None
+
+    async def add(exchange: Exchange, announcement_id: str, hour: int) -> Filing:
+        filing = await repo.add_filing(
+            make_discovered_filing(
+                company.id,
+                exchange=exchange,
+                exchange_announcement_id=announcement_id,
+                announced_at=datetime(2026, 10, 20, hour, 0, tzinfo=IST),
+            )
+        )
+        assert filing is not None
+        return filing
+
+    canonical = await add(Exchange.BSE, "canonical", 10)
+    await repo.transition(canonical.id, FilingStatus.DOWNLOADED)
+    nse_old = await add(Exchange.NSE, "nse-old", 11)
+    nse_new = await add(Exchange.NSE, "nse-new", 12)
+    bse_copy = await add(Exchange.BSE, "bse-copy", 9)  # older, but same exchange
+    for copy in (nse_old, nse_new, bse_copy):
+        await repo.mark_duplicate(copy.id, canonical_id=canonical.id, reason="same call")
+    return canonical, nse_old, nse_new, bse_copy
+
+
+async def test_skipped_canonical_promotes_other_exchange_copy_oldest_first(
+    repo: Repository, company: Company
+) -> None:
+    canonical, nse_old, nse_new, bse_copy = await _canonical_with_copies(repo, company)
+
+    await repo.transition(canonical.id, FilingStatus.SKIPPED, reason="cover letter")
+
+    promoted = await repo.get_filing(nse_old.id)
+    assert promoted is not None
+    assert (promoted.status, promoted.canonical_id) == (FilingStatus.DISCOVERED, None)
+    assert promoted.status_reason is not None
+    assert f"filing {canonical.id} (BSE) ended SKIPPED (cover letter)" in promoted.status_reason
+    for other in (nse_new, bse_copy):  # the rest now duplicate the promoted copy
+        reloaded = await repo.get_filing(other.id)
+        assert reloaded is not None
+        assert (reloaded.status, reloaded.canonical_id) == (FilingStatus.DUPLICATE, nse_old.id)
+
+
+async def test_failed_canonical_promotes_a_copy(repo: Repository, company: Company) -> None:
+    canonical, nse_old, *_ = await _canonical_with_copies(repo, company)
+
+    await repo.record_failure(canonical.id, "corrupt PDF", max_attempts=1)
+
+    promoted = await repo.get_filing(nse_old.id)
+    assert promoted is not None and promoted.status is FilingStatus.DISCOVERED
+    assert "ended FAILED (corrupt PDF)" in (promoted.status_reason or "")
+
+
+async def test_mark_failed_also_promotes(repo: Repository, company: Company) -> None:
+    canonical, nse_old, *_ = await _canonical_with_copies(repo, company)
+    await repo.mark_failed(canonical.id, "install tesseract")
+    promoted = await repo.get_filing(nse_old.id)
+    assert promoted is not None and promoted.status is FilingStatus.DISCOVERED
+
+
+async def test_failure_below_max_attempts_promotes_nothing(
+    repo: Repository, company: Company
+) -> None:
+    canonical, nse_old, *_ = await _canonical_with_copies(repo, company)
+    await repo.record_failure(canonical.id, "timeout", max_attempts=3)
+    still = await repo.get_filing(nse_old.id)
+    assert still is not None and still.status is FilingStatus.DUPLICATE
+
+
+async def test_second_promotion_prefers_the_other_exchange_again(
+    repo: Repository, company: Company
+) -> None:
+    """BSE canonical lost -> NSE copy promoted. If that NSE copy is lost too, the preferred
+    next copy is now on BSE (the other exchange relative to the filing that was lost)."""
+    canonical, nse_old, nse_new, bse_copy = await _canonical_with_copies(repo, company)
+    await repo.transition(canonical.id, FilingStatus.SKIPPED, reason="cover letter")
+    await repo.transition(nse_old.id, FilingStatus.SKIPPED, reason="also a cover letter")
+
+    reloaded_bse = await repo.get_filing(bse_copy.id)
+    reloaded_nse_new = await repo.get_filing(nse_new.id)
+    assert reloaded_bse is not None and reloaded_nse_new is not None
+    assert reloaded_bse.status is FilingStatus.DISCOVERED  # promoted
+    assert reloaded_nse_new.canonical_id == bse_copy.id  # and the last copy follows it
+
+
+async def test_lost_filing_without_copies_is_simply_lost(
     repo: Repository, company: Company
 ) -> None:
     filing_id = await _filing_id(repo, company)
-    generated = datetime(2026, 11, 1, 9, 0, tzinfo=IST)
-    await repo.save_summary(
-        ConcallSummary(filing_id=filing_id, model="m", prompt_version="v1", generated_at=generated)
-    )
-
-    summary = await repo.get_summary(filing_id)
-    assert summary is not None and summary.generated_at == generated
+    skipped = await repo.transition(filing_id, FilingStatus.SKIPPED, reason="not a transcript")
+    assert skipped.status is FilingStatus.SKIPPED

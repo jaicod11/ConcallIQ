@@ -10,9 +10,9 @@ import pytest
 
 from concalliq.config import Settings
 from concalliq.ingest.bse import BseClient
-from concalliq.ingest.http import build_http
 from concalliq.ingest.nse import NseClient
 from concalliq.models import Exchange
+from concalliq.net.http import build_http
 from concalliq.timeutils import ist_today
 from tests.factories import make_company
 

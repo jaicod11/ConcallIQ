@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+ThinkingLevel = Literal["minimal", "low", "medium", "high"]
 LogFormat = Literal["console", "json"]
 
 
@@ -23,16 +24,41 @@ class Settings(BaseSettings):
     # SecretStr so the key never shows up in logs, reprs or tracebacks by accident.
     # Optional at load time: only the summarize stage needs it, and it checks when it starts.
     gemini_api_key: SecretStr | None = None
+    # gemini-3.8-flash: newest Flash model, listed as free of charge on the free tier
+    # (ai.google.dev pricing page, checked 2026-11-26).
     gemini_model: str = "gemini-3.8-flash"
     gemini_requests_per_minute: int = Field(default=10, gt=0)
+    # Thinking effort per step. The model defaults to "medium"; the map step only extracts
+    # quotes from one chunk, so "low" is enough and cheaper. Values: minimal/low/medium/high.
+    gemini_map_thinking_level: ThinkingLevel = "low"
+    gemini_reduce_thinking_level: ThinkingLevel = "medium"
+    gemini_max_attempts: int = Field(default=4, ge=1)  # per call, on 429 / 5xx / timeouts
+    gemini_timeout_seconds: float = Field(default=180.0, gt=0)
+
+    # --- Summarize stage ---
+    # Chunk budget for the map step, estimated as characters / 4.
+    summary_chunk_tokens: int = Field(default=7000, ge=500)
+    # How much of the previous chunk's last turn is repeated as context in the next chunk.
+    summary_overlap_chars: int = Field(default=600, ge=0)
+    # Minimum rapidfuzz partial_ratio (0-100) for an evidence quote to count as found.
+    grounding_min_score: int = Field(default=92, ge=50, le=100)
+    # Re-runs reuse LLM answers from data/cache/llm instead of spending quota again.
+    llm_cache_enabled: bool = True
 
     # --- Polling / exchanges ---
     # Lower bound stops a typo like POLL_INTERVAL_SECONDS=1 from hammering the exchanges
     # (and getting our IP blocked).
     poll_interval_seconds: int = Field(default=60, ge=10)
+    # Exchange base URLs. NSE moved its API from www.nseindia.com to www.nseindia.in in Nov 2026;
+    # making these settings means the next move is a config change, not a code change.
+    nse_base_url: str = "https://www.nseindia.in"
+    bse_api_base_url: str = "https://api.bseindia.com"
+    bse_site_base_url: str = "https://www.bseindia.com"
     # Per host of that exchange; 30/min = one request every 2 seconds.
     nse_requests_per_minute: int = Field(default=30, gt=0)
     bse_requests_per_minute: int = Field(default=30, gt=0)
+    # Company websites (transcripts linked from cover letters): be at least as polite.
+    website_requests_per_minute: int = Field(default=10, gt=0)
     http_timeout_seconds: float = Field(default=30.0, gt=0)
     # Tries per HTTP request (timeouts / 5xx / 429) before the request counts as failed.
     http_max_attempts: int = Field(default=4, ge=1)
@@ -94,13 +120,29 @@ class Settings(BaseSettings):
         return self.data_dir / "text"
 
     @property
+    def summaries_dir(self) -> Path:
+        """Summaries, as data/summaries/<company>/<quarter>.json and .md."""
+        return self.data_dir / "summaries"
+
+    @property
+    def llm_cache_dir(self) -> Path:
+        return self.cache_dir / "llm"
+
+    @property
     def cache_dir(self) -> Path:
         """Scratch space for intermediate artefacts (e.g. LLM chunk results)."""
         return self.data_dir / "cache"
 
     def ensure_dirs(self) -> None:
         """Create the runtime folders. Called at startup, never at import time."""
-        for directory in (self.data_dir, self.raw_dir, self.text_dir, self.cache_dir):
+        for directory in (
+            self.data_dir,
+            self.raw_dir,
+            self.text_dir,
+            self.summaries_dir,
+            self.cache_dir,
+            self.llm_cache_dir,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
 
 

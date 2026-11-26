@@ -128,3 +128,33 @@ def empty_text_pdf(path: Path, pages: int = 2) -> Path:
         document.new_page()
     document.save(path)
     return path
+
+
+def cover_letter_pdf(path: Path, *, link: str, link_text: str | None = None) -> Path:
+    """A one-page 'transcript' filing that only points to the company website (like L&T's).
+
+    `link` is a clickable annotation; `link_text` (default: the same URL) is the visible text.
+    """
+    document = pymupdf.open()
+    page = document.new_page()
+    y = 90.0
+    for line in [
+        "Acme Industries Limited",
+        "Registered Office: Mumbai. Email: investors@acme.example",
+        "November 2, 2026",
+        "BSE Limited, Phiroze Jeejeebhoy Towers, Dalal Street, Mumbai",
+        "Dear Sirs,",
+        "Sub: Transcript of the Q2 FY27 Earnings Call",
+        "We have uploaded the transcript of the earnings call on our website at the below link:",
+    ]:
+        page.insert_text((LEFT, y), line, fontsize=10)
+        y += 18
+    shown = link_text or link
+    page.insert_text((LEFT, y), shown, fontsize=10)
+    area = pymupdf.Rect(LEFT, y - 10, LEFT + 6 * len(shown), y + 4)
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": area, "uri": link})
+    page.insert_text(
+        (LEFT, y + 30), "Kindly take the same on record. Yours faithfully,", fontsize=10
+    )
+    document.save(path)
+    return path

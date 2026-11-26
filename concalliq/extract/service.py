@@ -4,7 +4,11 @@ For each DOWNLOADED filing (oldest first):
   1. extract the PDF (in a worker thread: PDF parsing / OCR is CPU-bound and would block);
        - Tesseract missing for a scanned PDF -> FAILED right away, with install instructions;
        - unreadable PDF -> one failed attempt (retried on the next run);
-  2. sanity check: not a transcript after all -> SKIPPED, with the reason;
+  2. sanity check: not a transcript after all -> SKIPPED, with the reason. A short document
+     (cover letter) that links to the transcript on the company website gets one chance first:
+     transcript-looking links are fetched politely, and if one is a real PDF it becomes the
+     filing's document and is extracted instead. HTML pages are never crawled: such filings are
+     SKIPPED as "transcript only on company website: <url>";
   3. same-quarter dedup (see concalliq/dedup.py) against canonical transcripts of the company:
        other exchange          -> DUPLICATE of the canonical filing
        same exchange, older    -> this filing is SUPERSEDED by the newer one
@@ -15,19 +19,45 @@ The extraction result is stored in the DB in every case except failures, for deb
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from concalliq.config import Settings
 from concalliq.dedup import QuarterAction, decide_by_quarter
 from concalliq.extract.errors import ExtractError, OcrUnavailableError
 from concalliq.extract.extractor import extract_pdf, render_text_file
-from concalliq.extract.sanity import not_a_transcript_reason
+from concalliq.extract.links import find_links, transcript_candidates
+from concalliq.extract.sanity import MIN_TRANSCRIPT_CHARS, not_a_transcript_reason
 from concalliq.logging import get_logger
-from concalliq.models import Company, ExtractedTranscript, Filing, FilingStatus
+from concalliq.models import (
+    Company,
+    Document,
+    DocumentSource,
+    ExtractedTranscript,
+    Filing,
+    FilingStatus,
+)
+from concalliq.net.download import Downloader
+from concalliq.net.errors import FetchError, NetError
+from concalliq.net.http import build_http
 from concalliq.storage import Repository
 
 log = get_logger(__name__)
+
+# Fetches a URL's bytes (raises NetError on failure). Injected so tests need no network.
+LinkFetcher = Callable[[str], Awaitable[bytes]]
+# A cover letter rarely has more than one or two transcript links; don't hammer the website.
+_MAX_LINKS_TO_TRY = 2
+
+
+@dataclass
+class _LinkOutcome:
+    transcript: ExtractedTranscript | None = None  # the linked PDF, extracted
+    url: str | None = None  # where that PDF came from
+    website_url: str | None = None  # a transcript link we could not use (HTML page, error)
+    handled: bool = False  # the filing's fate was already decided (duplicate / failure)
 
 
 @dataclass
@@ -49,6 +79,7 @@ class ExtractService:
         max_attempts: int,
         ocr_min_chars_per_page: int = 200,
         ocr_dpi: int = 300,
+        fetch_link: LinkFetcher | None = None,
     ) -> None:
         self._repo = repo
         self._data_dir = data_dir
@@ -56,6 +87,8 @@ class ExtractService:
         self._max_attempts = max_attempts
         self._ocr_min_chars_per_page = ocr_min_chars_per_page
         self._ocr_dpi = ocr_dpi
+        self._fetch_link = fetch_link  # None: don't follow cover-letter links (no network)
+        self._downloader = Downloader(data_dir)
 
     async def run(self, filing_ids: Sequence[int] | None = None) -> ExtractReport:
         """Extract every DOWNLOADED filing (or just `filing_ids`), oldest first."""
@@ -83,10 +116,40 @@ class ExtractService:
             await self._fail_attempt(filing, "no stored PDF or company for this filing", report)
             return
 
+        transcript = await self._extract(filing, company, self._data_dir / document.path, report)
+        if transcript is None:
+            return  # the failure is already recorded
+
+        problem = not_a_transcript_reason(transcript)
+        if problem and transcript.char_count < MIN_TRANSCRIPT_CHARS:
+            # Too short: maybe a cover letter pointing to the transcript on the company website.
+            linked = await self._follow_cover_letter(filing, company, document, transcript, report)
+            if linked.handled:
+                return
+            if linked.transcript is not None:
+                transcript = linked.transcript
+                problem = not_a_transcript_reason(transcript)
+                if problem:
+                    problem = f"linked PDF {linked.url} is not a transcript either: {problem}"
+            elif linked.website_url:
+                problem = f"transcript only on company website: {linked.website_url}"
+        if problem:
+            await self._repo.save_transcript(transcript)
+            skipped = await self._repo.transition(filing.id, FilingStatus.SKIPPED, reason=problem)
+            report.skipped.append(skipped)
+            log.info("not_a_transcript", filing_id=filing.id, reason=problem)
+            return
+
+        await self._apply_quarter_rule(filing, company, transcript, report)
+
+    async def _extract(
+        self, filing: Filing, company: Company, pdf_path: Path, report: ExtractReport
+    ) -> ExtractedTranscript | None:
+        """Run the extractor; on failure record it and return None."""
         try:
-            transcript = await asyncio.to_thread(
+            return await asyncio.to_thread(
                 extract_pdf,
-                self._data_dir / document.path,
+                pdf_path,
                 filing_id=filing.id,
                 company_name=company.name,
                 announced_at=filing.announced_at,
@@ -98,20 +161,71 @@ class ExtractService:
             await self._repo.mark_failed(filing.id, str(exc))
             report.failures.append(f"filing {filing.id}: {exc}")
             log.warning("ocr_unavailable", filing_id=filing.id, hint="brew install tesseract")
-            return
         except ExtractError as exc:
             await self._fail_attempt(filing, f"extraction failed: {exc}", report)
-            return
+        return None
 
-        problem = not_a_transcript_reason(transcript)
-        if problem:
-            await self._repo.save_transcript(transcript)
-            skipped = await self._repo.transition(filing.id, FilingStatus.SKIPPED, reason=problem)
-            report.skipped.append(skipped)
-            log.info("not_a_transcript", filing_id=filing.id, reason=problem)
-            return
+    async def _follow_cover_letter(
+        self,
+        filing: Filing,
+        company: Company,
+        document: Document,
+        letter: ExtractedTranscript,
+        report: ExtractReport,
+    ) -> _LinkOutcome:
+        """Try the transcript links in a cover letter; use the first one that is a real PDF.
 
-        await self._apply_quarter_rule(filing, company, transcript, report)
+        The downloaded PDF replaces the cover letter as the filing's document (recorded as
+        source=company_website, with its URL); the exchange announcement URL stays on the filing.
+        """
+        letter_path = self._data_dir / document.path
+        candidates = transcript_candidates(find_links(letter_path), letter.text)
+        if not candidates:
+            return _LinkOutcome()
+        if self._fetch_link is None:
+            return _LinkOutcome(website_url=candidates[0].url)
+
+        fetch = self._fetch_link
+        destination = letter_path.with_name(f"{letter_path.stem}.linked.pdf")
+        for link in candidates[:_MAX_LINKS_TO_TRY]:
+            try:
+                downloaded = await self._downloader.download(
+                    destination, lambda url=link.url: fetch(url)
+                )
+            except NetError as exc:  # unreachable, HTTP error, or an HTML page instead of a PDF
+                log.info(
+                    "linked_transcript_unusable", filing_id=filing.id, url=link.url, error=str(exc)
+                )
+                continue
+
+            existing = await self._repo.find_document_by_sha256(downloaded.sha256)
+            if existing is not None and existing.filing_id != filing.id:
+                reason = (
+                    f"its cover letter links to the same PDF ({link.url}) as filing "
+                    f"{existing.filing_id}"
+                )
+                duplicate = await self._repo.mark_duplicate(
+                    filing.id, canonical_id=existing.filing_id, reason=reason
+                )
+                report.duplicates.append(duplicate)
+                return _LinkOutcome(handled=True)
+
+            await self._repo.save_document(
+                Document(
+                    filing_id=filing.id,
+                    path=downloaded.path.relative_to(self._data_dir).as_posix(),
+                    sha256=downloaded.sha256,
+                    size_bytes=downloaded.size_bytes,
+                    source=DocumentSource.COMPANY_WEBSITE,
+                    source_url=link.url,
+                )
+            )
+            log.info("linked_transcript_downloaded", filing_id=filing.id, url=link.url)
+            transcript = await self._extract(filing, company, downloaded.path, report)
+            if transcript is None:
+                return _LinkOutcome(handled=True)
+            return _LinkOutcome(transcript=transcript, url=link.url)
+        return _LinkOutcome(website_url=candidates[0].url)
 
     async def _apply_quarter_rule(
         self,
@@ -192,3 +306,29 @@ class ExtractService:
         )
         report.failures.append(f"filing {filing.id}: {message}")
         log.warning("extract_failed", filing_id=filing.id, attempts=updated.attempts, error=message)
+
+
+@asynccontextmanager
+async def open_extract_service(
+    settings: Settings, repo: Repository
+) -> AsyncIterator[ExtractService]:
+    """The real extract service, able to fetch transcripts linked from cover letters."""
+    async with build_http(
+        settings, requests_per_minute=settings.website_requests_per_minute
+    ) as http:
+
+        async def fetch(url: str) -> bytes:
+            response = await http.get(url, headers={"Accept": "application/pdf,*/*"})
+            if response.status_code != 200:
+                raise FetchError(f"HTTP {response.status_code} for {url}")
+            return response.content
+
+        yield ExtractService(
+            repo,
+            data_dir=settings.data_dir,
+            text_dir=settings.text_dir,
+            max_attempts=settings.max_attempts,
+            ocr_min_chars_per_page=settings.ocr_min_chars_per_page,
+            ocr_dpi=settings.ocr_dpi,
+            fetch_link=fetch,
+        )

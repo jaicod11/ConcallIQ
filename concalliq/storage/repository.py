@@ -12,8 +12,10 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from concalliq.logging import get_logger
 from concalliq.models import (
     ACTIVE_STATUSES,
+    LOST_STATUSES,
     NON_CANONICAL_STATUSES,
     Classification,
     Company,
@@ -37,6 +39,8 @@ from concalliq.storage.tables import (
     TranscriptRow,
 )
 
+log = get_logger(__name__)
+
 # Exception messages can be huge (whole HTML error pages). Keep enough to debug, not megabytes.
 MAX_ERROR_LENGTH = 2000
 
@@ -52,7 +56,10 @@ def _apply_transition(row: FilingRow, new_status: FilingStatus, reason: str | No
     row.status = new_status
     row.attempts = 0
     row.last_error = None
-    row.status_reason = reason
+    if reason is not None:
+        # Only replaced when there is a new reason, so a note like "promoted to canonical
+        # because filing 12 was a cover letter" stays visible while the filing moves on.
+        row.status_reason = reason
     row.updated_at = utcnow()
 
 
@@ -245,6 +252,7 @@ class Repository:
         async with self._sessionmaker.begin() as session:
             row = await self._get_filing_row(session, filing_id)
             _apply_transition(row, new_status, reason)
+            await self._promote_next_copy(session, row)
             await session.flush()
             return Filing.model_validate(row)
 
@@ -263,6 +271,7 @@ class Repository:
             row = await self._get_filing_row(session, filing_id)
             _apply_transition(row, FilingStatus.DUPLICATE, reason)
             row.canonical_id = target.id
+            await self._repoint(session, old_canonical_id=filing_id, new_canonical_id=target.id)
             await session.flush()
             return Filing.model_validate(row)
 
@@ -281,11 +290,7 @@ class Repository:
             row = await self._get_filing_row(session, filing_id)
             _apply_transition(row, FilingStatus.SUPERSEDED, reason)
             row.canonical_id = newer_id
-            await session.execute(
-                update(FilingRow)
-                .where(FilingRow.canonical_id == filing_id)
-                .values(canonical_id=newer_id, updated_at=utcnow())
-            )
+            await self._repoint(session, old_canonical_id=filing_id, new_canonical_id=newer_id)
             await session.flush()
             return Filing.model_validate(row)
 
@@ -303,6 +308,7 @@ class Repository:
             row.last_error = error[:MAX_ERROR_LENGTH]
             if row.attempts >= max_attempts:
                 row.status = FilingStatus.FAILED
+                await self._promote_next_copy(session, row)
             row.updated_at = utcnow()
             await session.flush()
             return Filing.model_validate(row)
@@ -317,8 +323,56 @@ class Repository:
             row.attempts += 1
             row.last_error = error[:MAX_ERROR_LENGTH]
             row.updated_at = utcnow()
+            await self._promote_next_copy(session, row)
             await session.flush()
             return Filing.model_validate(row)
+
+    @staticmethod
+    async def _repoint(
+        session: AsyncSession, *, old_canonical_id: int, new_canonical_id: int
+    ) -> None:
+        """Everything that pointed at a filing that is no longer canonical now points at the new
+        canonical one, so sources stay one hop away (no chains)."""
+        await session.execute(
+            update(FilingRow)
+            .where(FilingRow.canonical_id == old_canonical_id, FilingRow.id != new_canonical_id)
+            .values(canonical_id=new_canonical_id, updated_at=utcnow())
+        )
+
+    async def _promote_next_copy(self, session: AsyncSession, lost: FilingRow) -> FilingRow | None:
+        """If a canonical filing just became SKIPPED or FAILED, put its best DUPLICATE copy back
+        in the queue as the new canonical, so a real transcript is never lost behind a bad copy
+        (e.g. a cover letter on BSE whose NSE twin is the actual transcript).
+
+        Preference: a copy from the other exchange first, then the oldest. SUPERSEDED filings are
+        older versions, not copies, so they are not promoted.
+        """
+        if lost.status not in LOST_STATUSES:
+            return None
+        copies = list(
+            await session.scalars(
+                select(FilingRow).where(
+                    FilingRow.canonical_id == lost.id,
+                    FilingRow.status == FilingStatus.DUPLICATE,
+                )
+            )
+        )
+        if not copies:
+            return None
+        # False sorts before True: other-exchange copies first, then oldest announcement.
+        copies.sort(key=lambda c: (c.exchange == lost.exchange, c.announced_at, c.id))
+        promoted = copies[0]
+        why = lost.status_reason or lost.last_error or ""
+        _apply_transition(
+            promoted,
+            FilingStatus.DISCOVERED,
+            f"promoted to canonical: filing {lost.id} ({lost.exchange}) ended {lost.status}"
+            + (f" ({why[:200]})" if why else ""),
+        )
+        promoted.canonical_id = None
+        await self._repoint(session, old_canonical_id=lost.id, new_canonical_id=promoted.id)
+        log.info("copy_promoted", lost_filing_id=lost.id, promoted_filing_id=promoted.id)
+        return promoted
 
     @staticmethod
     async def _get_filing_row(session: AsyncSession, filing_id: int) -> FilingRow:
@@ -346,6 +400,8 @@ class Repository:
             row.sha256 = document.sha256
             row.size_bytes = document.size_bytes
             row.downloaded_at = document.downloaded_at
+            row.source = document.source
+            row.source_url = document.source_url
             # New PDF bytes make any earlier extraction stale.
             await session.execute(
                 delete(TranscriptRow).where(TranscriptRow.filing_id == document.filing_id)
@@ -410,7 +466,7 @@ class Repository:
 
     # ------------------------------------------------------------------ summaries
 
-    async def save_summary(self, summary: ConcallSummary) -> None:
+    async def save_summary(self, summary: ConcallSummary, markdown: str) -> None:
         """Insert or replace the summary for a filing (replace = re-summarised, e.g. new prompt)."""
         async with self._sessionmaker.begin() as session:
             row = await session.scalar(
@@ -419,12 +475,19 @@ class Repository:
             if row is None:
                 row = SummaryRow(filing_id=summary.filing_id)
                 session.add(row)
-            row.model = summary.model
-            row.prompt_version = summary.prompt_version
-            row.generated_at = summary.generated_at
+            row.model = summary.meta.model
+            row.prompt_version = summary.meta.prompt_version
+            row.generated_at = summary.meta.generated_at
             row.data = summary.model_dump(mode="json")
+            row.markdown = markdown
 
     async def get_summary(self, filing_id: int) -> ConcallSummary | None:
         async with self._sessionmaker() as session:
             row = await session.scalar(select(SummaryRow).where(SummaryRow.filing_id == filing_id))
             return ConcallSummary.model_validate(row.data) if row else None
+
+    async def get_summary_markdown(self, filing_id: int) -> str | None:
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(SummaryRow.markdown).where(SummaryRow.filing_id == filing_id)
+            )

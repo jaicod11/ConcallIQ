@@ -8,12 +8,20 @@ import typer
 
 from concalliq import __version__
 from concalliq.config import Settings, get_settings
-from concalliq.extract import ExtractService, extract_pdf
+from concalliq.extract import ExtractService, extract_pdf, open_extract_service
 from concalliq.extract.errors import ExtractError
 from concalliq.ingest import IngestReport, open_ingest_service
 from concalliq.logging import configure_logging
-from concalliq.models import Classification, Company, ExtractedTranscript, Filing, FilingStatus
+from concalliq.models import (
+    Classification,
+    Company,
+    ConcallSummary,
+    ExtractedTranscript,
+    Filing,
+    FilingStatus,
+)
 from concalliq.storage import Repository, create_engine, init_db, make_sessionmaker
+from concalliq.summarize import MissingApiKeyError, SummarizeReport, build_summarize_service
 from concalliq.timeutils import IST, ist_today, to_ist
 from concalliq.watchlist import WatchlistError, load_watchlist
 
@@ -165,36 +173,35 @@ async def _run_extract(settings: Settings, filing_id: int | None, show_turns: in
     try:
         await init_db(engine)
         repo = Repository(make_sessionmaker(engine))
-        service = ExtractService(
-            repo,
-            data_dir=settings.data_dir,
-            text_dir=settings.text_dir,
-            max_attempts=settings.max_attempts,
-            ocr_min_chars_per_page=settings.ocr_min_chars_per_page,
-            ocr_dpi=settings.ocr_dpi,
-        )
-        if filing_id is None:
-            report = await service.run()
-            ids = [f.id for f in report.extracted + report.skipped + report.duplicates]
-            ids += [f.id for f in report.superseded]
-            for filing_id_ in sorted(set(ids)):
-                await _print_filing_result(repo, filing_id_, show_turns=0)
-            for failure in report.failures:
-                typer.echo(f"failure: {failure}")
-            return
-        filing = await repo.get_filing(filing_id)
-        if filing is None:
-            typer.echo(f"error: no filing #{filing_id}", err=True)
-            raise typer.Exit(2)
-        if filing.status is FilingStatus.DOWNLOADED:
-            report = await service.run([filing_id])
-            for failure in report.failures:
-                typer.echo(f"failure: {failure}")
-        else:
-            typer.echo(f"(filing #{filing_id} is {filing.status}; showing the stored result)")
-        await _print_filing_result(repo, filing_id, show_turns)
+        async with open_extract_service(settings, repo) as service:
+            await _extract_and_print(repo, service, filing_id, show_turns)
     finally:
         await engine.dispose()
+
+
+async def _extract_and_print(
+    repo: Repository, service: ExtractService, filing_id: int | None, show_turns: int
+) -> None:
+    if filing_id is None:  # --pending
+        report = await service.run()
+        done = report.extracted + report.skipped + report.duplicates + report.superseded
+        for done_id in sorted({filing.id for filing in done}):
+            await _print_filing_result(repo, done_id, show_turns=0)
+        for failure in report.failures:
+            typer.echo(f"failure: {failure}")
+        return
+
+    filing = await repo.get_filing(filing_id)
+    if filing is None:
+        typer.echo(f"error: no filing #{filing_id}", err=True)
+        raise typer.Exit(2)
+    if filing.status is FilingStatus.DOWNLOADED:
+        report = await service.run([filing_id])
+        for failure in report.failures:
+            typer.echo(f"failure: {failure}")
+    else:
+        typer.echo(f"(filing #{filing_id} is {filing.status}; showing the stored result)")
+    await _print_filing_result(repo, filing_id, show_turns)
 
 
 async def _print_filing_result(repo: Repository, filing_id: int, show_turns: int) -> None:
@@ -231,6 +238,65 @@ def _print_transcript(transcript: ExtractedTranscript, show_turns: int, indent: 
     for turn in transcript.turns[:show_turns]:
         who = turn.speaker + (f" ({turn.organization})" if turn.organization else "")
         typer.echo(f"{indent}  [{turn.role}] {who}: {turn.text[:220]}")
+
+
+@app.command()
+def summarize(
+    filing_id: int | None = typer.Argument(None, help="A canonical EXTRACTED filing id."),
+    pending: bool = typer.Option(False, "--pending", help="Summarise every EXTRACTED filing."),
+) -> None:
+    """(Temporary) Summarise a transcript with Gemini (map-reduce + grounding check)."""
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    if filing_id is None and not pending:
+        typer.echo("error: give a filing id, or use --pending", err=True)
+        raise typer.Exit(2)
+    asyncio.run(_run_summarize(settings, filing_id))
+
+
+async def _run_summarize(settings: Settings, filing_id: int | None) -> None:
+    settings.ensure_dirs()
+    engine = create_engine(settings.database_url)
+    try:
+        await init_db(engine)
+        repo = Repository(make_sessionmaker(engine))
+        try:
+            service = build_summarize_service(settings, repo)
+        except MissingApiKeyError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        if filing_id is not None:
+            filing = await repo.get_filing(filing_id)
+            if filing is None:
+                typer.echo(f"error: no filing #{filing_id}", err=True)
+                raise typer.Exit(2)
+            report = SummarizeReport()
+            await service.summarize(filing, report)
+        else:
+            report = await service.run()
+        for summary in report.summarized:
+            _print_summary(summary)
+        for failure in report.failures:
+            typer.echo(f"failure: {failure}")
+    finally:
+        await engine.dispose()
+
+
+def _print_summary(summary: ConcallSummary) -> None:
+    meta, check = summary.meta, summary.meta.verification
+    typer.echo(f"\n#{summary.filing_id} {summary.company} {summary.quarter or ''}")
+    typer.echo(
+        f"  {meta.chunk_count} chunks, {meta.llm_calls} LLM calls ({meta.cached_calls} cached), "
+        f"{meta.tokens.total:,} tokens (prompt {meta.tokens.prompt:,}, output "
+        f"{meta.tokens.output:,}, thinking {meta.tokens.thinking:,})"
+    )
+    typer.echo(
+        f"  verification: {check.kept} kept, {check.dropped} dropped, {check.flagged} flagged"
+    )
+    for issue in check.dropped_items:
+        typer.echo(f"    dropped [{issue.section}] {issue.item[:70]!r}: {issue.reason[:120]}")
+    for line in summary.tldr:
+        typer.echo(f"  - {line.text}")
 
 
 if __name__ == "__main__":

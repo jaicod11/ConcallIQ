@@ -29,9 +29,23 @@ from dataclasses import dataclass, field
 from rapidfuzz import fuzz
 
 from concalliq.extract.cleaning import looks_like_title_line
-from concalliq.models import SpeakerRole, Turn
+from concalliq.models import CallSession, SpeakerRole, Turn
 
 UNKNOWN_SPEAKER = "unknown"
+
+# Title lines that open a call inside the PDF: "Media Conference Call",
+# "Q2 FY27 Earnings Conference Call", "Earnings conference call - Quarter ended ...".
+_MEDIA_TITLE = re.compile(
+    r"\bmedia\s+(?:conference\s+)?call\b|\bpress\s+conference\b|\bcall\s+with\s+(?:the\s+)?media\b"
+    r"|\bmedia\s+interaction\b",
+    re.I,
+)
+_EARNINGS_TITLE = re.compile(
+    r"\bearnings\s+(?:conference\s+)?(?:call|webinar)\b|\banalysts?(?:\s+and\s+investors?)?\s+"
+    r"(?:conference\s+)?call\b|\binvestors?'?\s+(?:conference\s+)?call\b",
+    re.I,
+)
+_MAX_TITLE_WORDS = 16
 
 _ROLE_WORDS = {
     "moderator": SpeakerRole.MODERATOR,
@@ -317,7 +331,9 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
             participants=participants,
         )
 
+    sessions = _sessions_by_paragraph(paragraphs)
     raw_turns: list[tuple[Label, list[str]]] = []
+    turn_sessions: list[CallSession] = []
     for index in range(start, len(paragraphs)):
         if index in in_list:
             continue  # e.g. the second call's participants list inside the same PDF
@@ -325,10 +341,16 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
         if candidate is not None and accepted(index):
             label, rest = candidate
             raw_turns.append((label, [rest] if rest else []))
+            turn_sessions.append(sessions[index])
         else:
             raw_turns[-1][1].append(paragraphs[index])
 
-    turns = _assign_roles(raw_turns, participants, company_name)
+    turns = [
+        turn.model_copy(update={"session": session})
+        for turn, session in zip(
+            _assign_roles(raw_turns, participants, company_name), turn_sessions, strict=True
+        )
+    ]
     return SpeakerSplit(
         front_matter=paragraphs[:start],
         body=paragraphs[start:],
@@ -348,6 +370,37 @@ def _announced_questioners(paragraphs: list[str]) -> dict[str, str | None]:
 
 def _matches_any(key: str, names: dict[str, str | None]) -> bool:
     return any(name == key or fuzz.token_sort_ratio(name, key) >= 90 for name in names)
+
+
+def _session_title(paragraph: str) -> CallSession | None:
+    """MEDIA_CALL / EARNINGS_CALL if the paragraph is a call's title line, else None.
+
+    Title lines are short and carry no URL: cover letters list both calls with their links
+    ("Transcript of the Earnings Call with Analysts https://..."), which are not boundaries.
+    """
+    if len(paragraph.split()) > _MAX_TITLE_WORDS or re.search(r"https?://|www\.", paragraph):
+        return None
+    if _MEDIA_TITLE.search(paragraph):
+        return CallSession.MEDIA_CALL
+    if _EARNINGS_TITLE.search(paragraph):
+        return CallSession.EARNINGS_CALL
+    return None
+
+
+def _sessions_by_paragraph(paragraphs: list[str]) -> list[CallSession]:
+    """The session each paragraph belongs to: that of the latest call title before it.
+
+    Paragraphs before the first title take the first title's session (the title page usually
+    comes after a cover letter), and with no title at all everything is UNKNOWN.
+    """
+    titles = [_session_title(p) for p in paragraphs]
+    first = next((t for t in titles if t is not None), CallSession.UNKNOWN)
+    sessions: list[CallSession] = []
+    current = first
+    for title in titles:
+        current = title or current
+        sessions.append(current)
+    return sessions
 
 
 def _label_at_start(paragraph: str) -> tuple[Label, str] | None:

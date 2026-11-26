@@ -69,7 +69,6 @@ def test_illegal_transitions_raise(current: FilingStatus, new: FilingStatus) -> 
     [
         FilingStatus.SKIPPED,
         FilingStatus.AUDIO_ONLY,
-        FilingStatus.DUPLICATE,
         FilingStatus.SUPERSEDED,
     ],
 )
@@ -109,8 +108,12 @@ def test_document_sha256_must_be_lowercase_hex() -> None:
         Document(filing_id=1, path="pdfs/a.pdf", sha256="NOT-A-HASH", size_bytes=10)
 
 
-def test_duplicate_is_terminal_and_reachable_from_every_active_stage() -> None:
-    assert ALLOWED_TRANSITIONS[FilingStatus.DUPLICATE] == frozenset()
+def test_duplicate_can_only_go_back_to_the_queue() -> None:
+    """A copy is promoted (back to DISCOVERED) if its canonical filing is lost."""
+    assert ALLOWED_TRANSITIONS[FilingStatus.DUPLICATE] == frozenset({FilingStatus.DISCOVERED})
+
+
+def test_duplicate_reachable_from_every_active_stage() -> None:
     for status in ACTIVE_STATUSES:
         check_transition(status, FilingStatus.DUPLICATE)  # does not raise
 

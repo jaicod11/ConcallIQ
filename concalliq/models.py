@@ -7,7 +7,7 @@ Stages never pass ORM rows or raw dicts to each other, only these pydantic model
 import re
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -164,9 +164,14 @@ ALLOWED_TRANSITIONS: dict[FilingStatus, frozenset[FilingStatus]] = {
     FilingStatus.FAILED: frozenset({FilingStatus.DISCOVERED}),  # manual reset / requeue
     FilingStatus.SKIPPED: frozenset(),
     FilingStatus.AUDIO_ONLY: frozenset(),
-    FilingStatus.DUPLICATE: frozenset(),
+    # A copy goes back in the queue if the filing it duplicated turns out SKIPPED or FAILED,
+    # so a real transcript is never lost behind a bad copy (see Repository._promote_next_copy).
+    FilingStatus.DUPLICATE: frozenset({FilingStatus.DISCOVERED}),
     FilingStatus.SUPERSEDED: frozenset(),
 }
+
+# A canonical filing ending in one of these hands its role to its next DUPLICATE copy.
+LOST_STATUSES = frozenset({FilingStatus.SKIPPED, FilingStatus.FAILED})
 
 
 class InvalidTransitionError(ValueError):
@@ -263,6 +268,11 @@ class FilingSource(BaseModel):
 # --------------------------------------------------------------------------- stage outputs
 
 
+class DocumentSource(StrEnum):
+    EXCHANGE = "exchange"  # the PDF attached to the NSE/BSE announcement
+    COMPANY_WEBSITE = "company_website"  # linked from a cover letter that was the attachment
+
+
 class Document(BaseModel):
     """A downloaded transcript PDF on disk."""
 
@@ -275,6 +285,10 @@ class Document(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     size_bytes: int = Field(ge=0)
     downloaded_at: UtcTimestamp = Field(default_factory=utcnow)
+    # Where the PDF came from. For COMPANY_WEBSITE, source_url is the company page/PDF; the
+    # exchange announcement's own URL stays on the filing (Filing.attachment_url).
+    source: DocumentSource = DocumentSource.EXCHANGE
+    source_url: str | None = None
 
 
 class ExtractionMethod(StrEnum):
@@ -289,12 +303,22 @@ class SpeakerRole(StrEnum):
     UNKNOWN = "unknown"
 
 
+class CallSession(StrEnum):
+    """Which call a turn belongs to. One PDF can hold two (Infosys, ICICI Bank: media call +
+    earnings call). Summaries use the earnings call as the main content."""
+
+    EARNINGS_CALL = "earnings_call"  # with analysts and investors
+    MEDIA_CALL = "media_call"  # press conference with journalists
+    UNKNOWN = "unknown"
+
+
 class Turn(BaseModel):
     """One uninterrupted stretch of speech. `text` is the speaker's words, unchanged."""
 
     speaker: str
     role: SpeakerRole
     organization: str | None = None  # analyst's firm / journalist's outlet, when known
+    session: CallSession = CallSession.UNKNOWN
     text: str
 
 
@@ -345,16 +369,143 @@ class ExtractedTranscript(BaseModel):
     extracted_at: UtcTimestamp = Field(default_factory=utcnow)
 
 
-class ConcallSummary(BaseModel):
-    """Placeholder output of the summarize stage.
+# --------------------------------------------------------------------------- summaries
+#
+# The assignment's schema, field names unchanged so its consumers still work:
+#   company, scrip_code, nse_symbol, quarter, call_date, source, source_url, tldr[],
+#   management_commentary[], guidance[], segment_performance[{segment, notes}],
+#   key_metrics[{metric, value, context}], notable_qa[{question, answer, asked_by}], risks[]
+# Extensions: every item carries `evidence` (verbatim quotes + speaker, checked against the
+# transcript in code), key metrics also get `period` and `unit`, plus `sources`, `tone`, `meta`.
+# Items have an `id` so TL;DR lines can say which items they are based on.
 
-    The structured fields (financial highlights, guidance, Q&A themes, quotes with page refs, ...)
-    are designed in the summarize phase. Storage keeps the whole model as one JSON blob, so adding
-    fields later needs no schema change.
-    """
 
-    filing_id: int
+class Evidence(BaseModel):
+    quote: str  # verbatim from the transcript
+    speaker: str = ""
+
+
+class SummaryPoint(BaseModel):
+    """An item of management_commentary, guidance or risks."""
+
+    id: str = ""
+    text: str
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class SegmentNote(BaseModel):
+    id: str = ""
+    segment: str
+    notes: str
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class KeyMetric(BaseModel):
+    id: str = ""
+    metric: str
+    value: str  # exactly as spoken, e.g. "₹25,339 crore", "4.18%", "40 bps"
+    context: str = ""
+    period: str = ""  # e.g. "Q2 FY27", "YoY", "QoQ"; empty if not stated
+    unit: str = ""
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class NotableQA(BaseModel):
+    id: str = ""
+    question: str
+    answer: str
+    asked_by: str = ""  # "Name (Firm)", or "Name (Outlet)" for a journalist
+    session: CallSession = CallSession.EARNINGS_CALL
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class TldrLine(BaseModel):
+    """A TL;DR line, written only from other items: `based_on` lists their ids."""
+
+    text: str
+    based_on: list[str] = Field(default_factory=list)
+
+
+ToneLabel = Literal["positive", "neutral", "cautious", "negative"]
+
+
+class Tone(BaseModel):
+    label: ToneLabel
+    score: float = Field(ge=-1, le=1)  # -1 very negative ... 1 very positive
+    rationale: str = ""
+
+
+class SummarySource(BaseModel):
+    """Where the transcript was published: each exchange filing, plus a company-website PDF."""
+
+    kind: Literal["exchange_filing", "company_website"]
+    exchange: Exchange | None = None
+    url: str | None = None
+    filing_id: int | None = None
+    note: str = ""  # e.g. "duplicate", "superseded older upload", "linked from BSE filing"
+
+
+class VerificationIssue(BaseModel):
+    section: str
+    item: str  # the item's text (shortened)
+    reason: str
+
+
+class VerificationStats(BaseModel):
+    """What the grounding check did. Dropped items are not in the summary; flagged ones are,
+    with a note (e.g. a fuzzy rather than exact quote match)."""
+
+    kept: int = 0
+    dropped: int = 0
+    flagged: int = 0
+    dropped_items: list[VerificationIssue] = Field(default_factory=list)
+    flagged_items: list[VerificationIssue] = Field(default_factory=list)
+
+
+class TokenUsage(BaseModel):
+    prompt: int = 0
+    output: int = 0
+    thinking: int = 0
+    total: int = 0
+
+    def __add__(self, other: "TokenUsage") -> "TokenUsage":
+        return TokenUsage(
+            prompt=self.prompt + other.prompt,
+            output=self.output + other.output,
+            thinking=self.thinking + other.thinking,
+            total=self.total + other.total,
+        )
+
+
+class SummaryMeta(BaseModel):
     model: str
     prompt_version: str
+    chunk_count: int
+    llm_calls: int  # calls actually sent to the API (cache hits not counted)
+    cached_calls: int = 0
     generated_at: UtcTimestamp = Field(default_factory=utcnow)
-    markdown: str = ""
+    transcript_sha256: str  # of the cleaned text the evidence was checked against
+    verification: VerificationStats = Field(default_factory=VerificationStats)
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    thinking_levels: dict[str, str] = Field(default_factory=dict)  # per step: map / reduce
+
+
+class ConcallSummary(BaseModel):
+    filing_id: int
+    company: str
+    scrip_code: str | None = None  # BSE
+    nse_symbol: str | None = None
+    quarter: str | None = None  # "Q2 FY27"
+    call_date: date | None = None
+    source: str  # "NSE", "BSE", or "company_website (linked from BSE filing)"
+    source_url: str | None = None
+    tldr: list[TldrLine] = Field(default_factory=list)
+    management_commentary: list[SummaryPoint] = Field(default_factory=list)
+    guidance: list[SummaryPoint] = Field(default_factory=list)
+    segment_performance: list[SegmentNote] = Field(default_factory=list)
+    key_metrics: list[KeyMetric] = Field(default_factory=list)
+    notable_qa: list[NotableQA] = Field(default_factory=list)
+    risks: list[SummaryPoint] = Field(default_factory=list)
+    sources: list[SummarySource] = Field(default_factory=list)
+    tone: Tone | None = None
+    meta: SummaryMeta

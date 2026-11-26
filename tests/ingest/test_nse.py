@@ -7,7 +7,7 @@ import pytest
 import respx
 from structlog.testing import capture_logs
 
-from concalliq.ingest.errors import FetchError, UnexpectedPayloadError
+from concalliq.ingest.errors import UnexpectedPayloadError
 from concalliq.ingest.nse import (
     HOME_URL,
     NseClient,
@@ -15,6 +15,8 @@ from concalliq.ingest.nse import (
     subject_from_text,
 )
 from concalliq.models import Company, Exchange
+from concalliq.net.errors import FetchError
+from concalliq.net.http import CircuitBreaker, HostRateLimiter, PoliteHttp
 from tests.factories import load_fixture, make_company, make_http
 
 INFY = make_company(id=1)
@@ -224,3 +226,33 @@ async def test_fetch_attachment() -> None:
     assert await client.fetch_attachment(url) == b"%PDF-1.6 ..."
     with pytest.raises(FetchError, match="404"):
         await client.fetch_attachment(missing)
+
+
+@respx.mock
+async def test_base_url_is_configurable_and_redirects_are_followed() -> None:
+    """An old base URL keeps working when the exchange redirects it (as .com -> .in did)."""
+    old = respx.get(host="www.nseindia.com", path="/api/corporate-announcements").mock(
+        return_value=httpx.Response(
+            301,
+            headers={"Location": "https://www.nseindia.in/api/corporate-announcements?symbol=INFY"},
+        )
+    )
+    new = respx.get(**API).mock(return_value=httpx.Response(200, json=[]))
+    http = PoliteHttp(
+        httpx.AsyncClient(follow_redirects=True),
+        limiter=HostRateLimiter(0.0),
+        breaker=CircuitBreaker(threshold=5, cooldown=1),
+        max_attempts=1,
+    )
+    client = NseClient(http, base_url="https://www.nseindia.com")
+
+    assert await client.fetch_announcements(date(2026, 10, 1), date(2026, 10, 2), INFY) == []
+    assert old.call_count == 1 and new.call_count == 1
+
+
+def test_build_http_follows_redirects() -> None:
+    from concalliq.config import Settings
+    from concalliq.net.http import build_http
+
+    http = build_http(Settings(_env_file=None), requests_per_minute=30)
+    assert http._client.follow_redirects is True

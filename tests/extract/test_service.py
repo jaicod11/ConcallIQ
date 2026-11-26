@@ -244,7 +244,11 @@ async def test_cover_letter_is_skipped_with_reason(
 
     [skipped] = report.skipped
     assert skipped.id == filing.id and skipped.status is FilingStatus.SKIPPED
-    assert "cover letter" in (skipped.status_reason or "")
+    # The letter links to an investor page; with no fetcher configured we can't follow it.
+    assert skipped.status_reason == (
+        "transcript only on company website: "
+        "https://investors.larsentoubro.com/Transcripts-Archives.aspx"
+    )
     assert await repo.get_transcript(filing.id) is not None  # kept for inspection
     assert not (data_dir / "text").exists() or not any((data_dir / "text").rglob("*.txt"))
 

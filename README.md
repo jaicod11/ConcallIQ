@@ -5,9 +5,10 @@ conference-call ("concall") transcripts from a watchlist of companies, extracts 
 text, and produces a faithful, structured AI summary (JSON + Markdown) with Google Gemini.
 Results are served over a REST API, a WebSocket feed and a React UI.
 
-> **Status: Phase 2 (extract).** NSE/BSE announcements are fetched, classified and
-> de-duplicated; transcript PDFs are downloaded once and turned into clean, speaker-segmented
-> text with call date and fiscal quarter. Summarize / serve come in later phases.
+> **Status: Phase 3 (summarize).** NSE/BSE announcements are fetched, classified and
+> de-duplicated; transcript PDFs are downloaded once, turned into clean, speaker-segmented text,
+> and summarised by Gemini with map-reduce and a grounding check in code. Serve (API, WebSocket,
+> UI) comes next.
 
 ## Quick start
 
@@ -25,9 +26,12 @@ uv run python -m concalliq ingest --days 60 --company INFY --all   # one company
 uv run python -m concalliq extract --pending                       # extract every downloaded PDF
 uv run python -m concalliq extract 14                              # one filing (updates the DB)
 uv run python -m concalliq extract some/transcript.pdf             # any PDF, read-only
+uv run python -m concalliq summarize 14                            # needs GEMINI_API_KEY
+uv run python -m concalliq summarize --pending
 ```
 
-Clean transcripts are written to `data/text/<company>/FYxx-Qn.txt`.
+Clean transcripts are written to `data/text/<company>/FYxx-Qn.txt`, summaries to
+`data/summaries/<company>/FYxx-Qn.json` and `.md`.
 
 Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -e . pytest pytest-asyncio pytest-cov pytest-socket respx ruff`.
 
@@ -101,6 +105,36 @@ tests/
 
 The canonical filing keeps every other copy (duplicates, superseded uploads) as an alternate
 source (`Repository.get_sources`), so summaries can cite them all.
+
+## How summarize works
+
+1. **Chunk** the speaker turns (~7k tokens each): never mid-turn, an analyst's question stays
+   with management's answer, the media call and the earnings call are never mixed.
+2. **Map** (Gemini, thinking "low"): per chunk, candidate items for every section, each with a
+   verbatim quote and its speaker. Use only this chunk; never infer or compute numbers.
+3. **Reduce** (thinking "medium"): merge and de-duplicate, keep the sharpest 5-8 Q&A, write the
+   TL;DR only from the merged items (each line cites item ids), score the tone. The earnings call
+   is the main content; the media call only adds commentary it doesn't already cover.
+4. **Verify in code** against the cleaned transcript: a quote that isn't in the transcript drops
+   its item; a number must appear in the item's quote (or at least the transcript, then it is
+   flagged); a TL;DR line must cite kept items. Counts and reasons go in `meta.verification`.
+5. **Render** Markdown from the verified JSON only, and save both.
+
+LLM answers are cached on disk, so re-running costs no quota; token usage is logged per call.
+
+### Summary schema
+
+The assignment's fields, unchanged: `company, scrip_code, nse_symbol, quarter, call_date, source,
+source_url, tldr, management_commentary, guidance, segment_performance{segment, notes},
+key_metrics{metric, value, context}, notable_qa{question, answer, asked_by}, risks`.
+
+Extensions:
+- `evidence` on every item: verbatim quote(s) + speaker (TL;DR lines cite items via `based_on`).
+- `period` and `unit` on key metrics.
+- `sources`: every exchange filing (and company-website PDF) of the transcript.
+- `tone`: label, score (-1..1) and rationale.
+- `meta`: model, prompt version, chunk and LLM call counts, tokens, transcript SHA-256 and the
+  verification stats (kept / dropped / flagged, with reasons).
 
 ## Filing lifecycle
 

@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from concalliq.ingest.downloader import Downloader, check_pdf
-from concalliq.ingest.errors import NotAPdfError
 from concalliq.models import Exchange
+from concalliq.net.download import Downloader, check_pdf
+from concalliq.net.errors import NotAPdfError
 from tests.factories import pdf_bytes
 
 
