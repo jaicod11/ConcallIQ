@@ -28,7 +28,12 @@ from concalliq.config import Settings
 from concalliq.dedup import QuarterAction, decide_by_quarter
 from concalliq.extract.errors import ExtractError, OcrUnavailableError
 from concalliq.extract.extractor import extract_pdf, render_text_file
-from concalliq.extract.links import find_links, transcript_candidates
+from concalliq.extract.links import (
+    find_links,
+    matching_transcript_links,
+    pdf_links_on_page,
+    transcript_candidates,
+)
 from concalliq.extract.sanity import MIN_TRANSCRIPT_CHARS, not_a_transcript_reason
 from concalliq.logging import get_logger
 from concalliq.models import (
@@ -39,8 +44,8 @@ from concalliq.models import (
     Filing,
     FilingStatus,
 )
-from concalliq.net.download import Downloader
-from concalliq.net.errors import FetchError, NetError
+from concalliq.net.download import Downloader, check_pdf
+from concalliq.net.errors import FetchError, NetError, NotAPdfError
 from concalliq.net.http import build_http
 from concalliq.storage import Repository
 
@@ -57,6 +62,7 @@ class _LinkOutcome:
     transcript: ExtractedTranscript | None = None  # the linked PDF, extracted
     url: str | None = None  # where that PDF came from
     website_url: str | None = None  # a transcript link we could not use (HTML page, error)
+    detail: str = ""  # why it could not be used
     handled: bool = False  # the filing's fate was already decided (duplicate / failure)
 
 
@@ -133,6 +139,8 @@ class ExtractService:
                     problem = f"linked PDF {linked.url} is not a transcript either: {problem}"
             elif linked.website_url:
                 problem = f"transcript only on company website: {linked.website_url}"
+                if linked.detail:
+                    problem += f" ({linked.detail})"
         if problem:
             await self._repo.save_transcript(transcript)
             skipped = await self._repo.transition(filing.id, FilingStatus.SKIPPED, reason=problem)
@@ -173,10 +181,10 @@ class ExtractService:
         letter: ExtractedTranscript,
         report: ExtractReport,
     ) -> _LinkOutcome:
-        """Try the transcript links in a cover letter; use the first one that is a real PDF.
+        """Try the transcript links in a cover letter; use the first that leads to a real PDF.
 
-        The downloaded PDF replaces the cover letter as the filing's document (recorded as
-        source=company_website, with its URL); the exchange announcement URL stays on the filing.
+        The PDF replaces the cover letter as the filing's document (source=company_website, with
+        the PDF's URL); the exchange announcement URL stays on the filing.
         """
         letter_path = self._data_dir / document.path
         candidates = transcript_candidates(find_links(letter_path), letter.text)
@@ -185,23 +193,23 @@ class ExtractService:
         if self._fetch_link is None:
             return _LinkOutcome(website_url=candidates[0].url)
 
-        fetch = self._fetch_link
-        destination = letter_path.with_name(f"{letter_path.stem}.linked.pdf")
+        details: list[str] = []  # why each link didn't work, for the SKIPPED reason
         for link in candidates[:_MAX_LINKS_TO_TRY]:
-            try:
-                downloaded = await self._downloader.download(
-                    destination, lambda url=link.url: fetch(url)
-                )
-            except NetError as exc:  # unreachable, HTTP error, or an HTML page instead of a PDF
-                log.info(
-                    "linked_transcript_unusable", filing_id=filing.id, url=link.url, error=str(exc)
-                )
+            found = await self._resolve_link(link.url, letter, details)
+            if found is None:
                 continue
+            pdf_url, content = found
+            destination = letter_path.with_name(f"{letter_path.stem}.linked.pdf")
+            destination.unlink(missing_ok=True)  # always store what we just fetched
 
+            async def fetched(data: bytes = content) -> bytes:
+                return data
+
+            downloaded = await self._downloader.download(destination, fetched)
             existing = await self._repo.find_document_by_sha256(downloaded.sha256)
             if existing is not None and existing.filing_id != filing.id:
                 reason = (
-                    f"its cover letter links to the same PDF ({link.url}) as filing "
+                    f"its cover letter links to the same PDF ({pdf_url}) as filing "
                     f"{existing.filing_id}"
                 )
                 duplicate = await self._repo.mark_duplicate(
@@ -217,15 +225,65 @@ class ExtractService:
                     sha256=downloaded.sha256,
                     size_bytes=downloaded.size_bytes,
                     source=DocumentSource.COMPANY_WEBSITE,
-                    source_url=link.url,
+                    source_url=pdf_url,
                 )
             )
-            log.info("linked_transcript_downloaded", filing_id=filing.id, url=link.url)
+            log.info("linked_transcript_downloaded", filing_id=filing.id, url=pdf_url)
             transcript = await self._extract(filing, company, downloaded.path, report)
             if transcript is None:
                 return _LinkOutcome(handled=True)
-            return _LinkOutcome(transcript=transcript, url=link.url)
-        return _LinkOutcome(website_url=candidates[0].url)
+            return _LinkOutcome(transcript=transcript, url=pdf_url)
+        return _LinkOutcome(website_url=candidates[0].url, detail="; ".join(details))
+
+    async def _resolve_link(
+        self, url: str, letter: ExtractedTranscript, details: list[str]
+    ) -> tuple[str, bytes] | None:
+        """(PDF URL, bytes) behind a cover-letter link, or None (with the reason in `details`).
+
+        The link itself may be the PDF. If it is an HTML page, we look at that one page only
+        (no JavaScript, no further crawling) for exactly one same-site PDF whose link says
+        "transcript" and names the filing's quarter or call month.
+        """
+        assert self._fetch_link is not None
+        try:
+            content = await self._fetch_link(url)
+        except NetError as exc:
+            details.append(f"{url}: {exc}")
+            return None
+        if _is_pdf(content):
+            return url, content
+        if not _looks_like_html(content):
+            details.append(f"{url}: neither a PDF nor an HTML page")
+            return None
+
+        meta = letter.metadata
+        quarter = None
+        if meta.fiscal_year is not None and meta.fiscal_quarter is not None:
+            quarter = (meta.fiscal_year, meta.fiscal_quarter)
+        page_links = pdf_links_on_page(content.decode("utf-8", errors="replace"), url)
+        matches = matching_transcript_links(page_links, quarter, meta.call_date)
+        period = " / ".join(
+            part
+            for part in (meta.quarter_label, f"{meta.call_date:%B %Y}" if meta.call_date else "")
+            if part
+        )
+        if len(matches) != 1:
+            found = "no" if not matches else f"{len(matches)}"
+            wanted = period or "the filing"
+            details.append(
+                f"{url}: HTML page with {found} transcript PDF link(s) for {wanted} "
+                f"({len(page_links)} same-site PDF links in its HTML)"
+            )
+            return None
+        pdf_url = matches[0].url
+        try:
+            pdf = await self._fetch_link(pdf_url)
+            check_pdf(pdf)
+        except NetError as exc:
+            details.append(f"{pdf_url} (linked from {url}): {exc}")
+            return None
+        log.info("transcript_found_on_page", page=url, pdf=pdf_url, link_text=matches[0].text)
+        return pdf_url, pdf
 
     async def _apply_quarter_rule(
         self,
@@ -332,3 +390,16 @@ async def open_extract_service(
             ocr_dpi=settings.ocr_dpi,
             fetch_link=fetch,
         )
+
+
+def _is_pdf(content: bytes) -> bool:
+    try:
+        check_pdf(content)
+    except NotAPdfError:
+        return False
+    return True
+
+
+def _looks_like_html(content: bytes) -> bool:
+    head = content[:4096].lower()
+    return b"<html" in head or b"<!doctype html" in head or b"<a " in head

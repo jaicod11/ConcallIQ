@@ -44,7 +44,7 @@ uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
 uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # temporary: ingest once
 uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # temporary: extract
-uv run python -m concalliq summarize <filing_id> | --pending          # temporary: summarise
+uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary: summarise (--again redoes SUMMARIZED)
 ```
 
 ## Design decisions already agreed with the user (don't re-litigate)
@@ -123,7 +123,7 @@ uv run python -m concalliq summarize <filing_id> | --pending          # temporar
   turns (Q&A kept together, sessions never mixed, previous turn's end as read-only context).
   Map: candidates with verbatim evidence + speaker; reduce: merge, 5-8 Q&A, TL;DR only from merged
   items (`based_on` ids), tone. **Grounding is checked in code** (`verify.py`), against the same
-  cleaned text as data/text/ and normalised with `textnorm.py`: quote not found -> drop; numbers
+  cleaned text as data/text/ and normalised with `textnorm.py`: quote not found -> drop; a fuzzy match never forgives a number (number in the quote not in the matched passage -> drop); numbers
   must appear in the item's quotes (else flag) or the transcript (else drop); TL;DR must cite kept
   items. Never let the LLM judge its own grounding. Only canonical EXTRACTED filings are summarised.
 - **LLM rules:** temperature 0, JSON-schema structured output validated with pydantic, one retry
@@ -132,7 +132,20 @@ uv run python -m concalliq summarize <filing_id> | --pending          # temporar
   retryDelay. Token usage logged per call (`llm_call`) and summed in `meta.tokens`. Validated
   answers cached on disk (`data/cache/llm`, keyed by prompt version, model, step, thinking level,
   prompts, schema). **Bump `PROMPT_VERSION` in `summarize/prompts.py` when prompts change.**
-  Unit tests use `FakeLLMClient`; the Gemini client is tested against a stand-in SDK object.
+  Unit tests use `FakeLLMClient`; the Gemini client is tested against a stand-in SDK object
+  (`tests/summarize/gemini_stub.py`).
+- **Model fallback chain** (`GEMINI_FALLBACK_MODELS`, default `gemini-3.6-flash,gemini-3.5-flash-lite`,
+  checked on the key 2026-11-26; not 3.7-flash, whose requests count against 3.8-flash's quota):
+  per call, a model still overloaded (503/5xx/connection error) after its retries hands the call
+  to the next model. **429 never falls back** (just backs off); a 429 whose retryDelay exceeds
+  90 s (free tier: 20 requests/day/model, "retry in ~18 h") isn't retried, it postpones at once.
+  Every request counts against the free-tier daily quota, including failed 503s.
+  The model that answered is recorded per call (`meta.calls`), in `meta.models_used` and in
+  the Markdown footer. The cache is read under the primary model only and written under the
+  model that answered, so fallback answers are never replayed once the primary is back. Quota
+  spent or every model down: the filing stays EXTRACTED (no attempt counted) with
+  status_reason "summary postponed, will retry: ...", and the run stops. Never switch the
+  default model to a lite one because of an outage.
 - **Summary schema** = the assignment's field names, in `models.py` (`ConcallSummary`, the
   contract with the serve stage); `summarize/schema.py` holds the LLM-facing map/reduce shapes.
   Saved to `data/summaries/<company>/FYxx-Qn.{json,md}` and the `summaries` table (JSON + Markdown).

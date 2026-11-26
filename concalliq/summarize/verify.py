@@ -6,6 +6,9 @@ normalised the same way (concalliq/textnorm.py), so a quote copied from the prom
 For every item in every section:
   1. each evidence quote must be found in the transcript: exactly, or with rapidfuzz
      partial_ratio >= `min_score` (then the item is flagged "fuzzy match"). Not found -> dropped.
+     A fuzzy match forgives punctuation and small slips, never a number: a number in the quote
+     that is not in the transcript passage it matched -> dropped (a 99% match can hide 21.8%
+     written for 18.8%).
      Quotes shorter than 3 words prove nothing -> dropped. An item without evidence -> dropped.
      A quote found in a different speaker's turn than claimed -> flagged.
   2. every number in the item (a key metric's value, or the item's text) must appear in its
@@ -40,9 +43,14 @@ Item = SummaryPoint | SegmentNote | KeyMetric | NotableQA
 
 MIN_QUOTE_WORDS = 3
 # A number: digits with optional thousands separators (Indian "1,23,456" too) and decimals.
-# Not preceded by a letter, so "FY27", "Q2" and "H1" are labels, not numbers.
-_NUMBER = re.compile(r"(?<![A-Za-z0-9.])\d+(?:,\d+)*(?:\.\d+)?")
+# Not preceded by a letter, so "FY27", "Q2" and "H1" are labels, not numbers. A dot before it is
+# fine unless it follows a digit (a decimal's tail): Bharti Airtel writes "Rs.60,900 Crores".
+_NUMBER = re.compile(r"(?<![A-Za-z0-9])(?<![0-9]\.)\d+(?:,\d+)*(?:\.\d+)?")
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
+_EDGE = 20  # characters added on each side of a fuzzy match before comparing its numbers
+_SHORT_YEAR = re.compile(
+    r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*)\s*['’]\s*(\d{2})\b"
+)
 
 
 @dataclass
@@ -148,10 +156,20 @@ def _check_quote(
     for part in parts:
         if part in source.text:
             continue
-        score = fuzz.partial_ratio(part, source.text)
-        if score < min_score:
+        match = fuzz.partial_ratio_alignment(part, source.text)
+        score = match.score if match else 0.0
+        if match is None or score < min_score:
             return (
                 f"quote not found in transcript (best match {score:.0f}%): {evidence.quote[:80]!r}",
+                [],
+            )
+        # The passage the quote matched, a little wider so a number at its edge isn't cut off.
+        passage = source.text[max(0, match.dest_start - _EDGE) : match.dest_end + _EDGE]
+        changed = numbers_in(part) - numbers_in(passage)
+        if changed:
+            return (
+                f"quote has number(s) {_fmt(changed)} that the transcript passage doesn't: "
+                f"{evidence.quote[:80]!r}",
                 [],
             )
         flags.append(f"fuzzy quote match ({score:.0f}%)")
@@ -173,7 +191,12 @@ def _same_person(claimed: str, actual: str) -> bool:
 
 
 def numbers_in(text: str) -> set[Decimal]:
-    """Numeric values in text, compared by value: '1,234' == '1234', '12.50' == '12.5'."""
+    """Numeric values in text, compared by value: '1,234' == '1234', '12.50' == '12.5'.
+
+    A month with a short year ("September'26", "Mar '27") counts as the full year, because
+    speakers say '26 and the model writes 2026 (seen in the HDFC Bank call).
+    """
+    text = _SHORT_YEAR.sub(r"\1 20\2", text)
     values = set()
     for match in _NUMBER.findall(text):
         try:

@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -31,6 +31,8 @@ log = get_logger(__name__)
 
 # Statuses worth retrying: rate limited, or the service is overloaded / briefly down.
 _RETRYABLE_CODES = frozenset({429, 500, 502, 503, 504})
+# Of those, the ones that mean "this model is overloaded": worth trying another model.
+_OVERLOADED_CODES = frozenset({500, 502, 503, 504})
 # Never sleep longer than this for one retry, even if the API asks for more.
 _MAX_RETRY_DELAY_SECONDS = 90.0
 
@@ -60,6 +62,7 @@ class LLMRequest:
 class LLMResult:
     text: str
     usage: TokenUsage = field(default_factory=TokenUsage)
+    model: str = ""  # the model that actually answered (a fallback, if the primary was down)
 
 
 class LLMClient(Protocol):
@@ -77,6 +80,11 @@ class GeminiClient:
     temperature 0 and a JSON response schema (structured output); a client-side rate limiter for
     free-tier RPM limits; retries with exponential backoff on 429/5xx (honouring the delay the
     API suggests); token usage logged for every call.
+
+    Fallback chain: if a model is still overloaded (503 / 5xx / connection errors) after its
+    retries, the same call is tried with the next model in `fallback_models`. A 429 (rate limit /
+    quota) never falls back: another model would only spread the problem, so it just backs off
+    and then reports the API as unavailable. Each result says which model answered.
     """
 
     def __init__(
@@ -87,6 +95,7 @@ class GeminiClient:
         requests_per_minute: int,
         max_attempts: int,
         timeout_seconds: float,
+        fallback_models: Sequence[str] = (),
         sdk_client: Any = None,  # injected in tests; normally built from api_key
         sleep: Callable[[float], Any] = asyncio.sleep,
     ) -> None:
@@ -98,7 +107,8 @@ class GeminiClient:
                 api_key=api_key,
                 http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
             )
-        self.model = model
+        self.model = model  # the primary model
+        self.models = [model, *[m for m in fallback_models if m != model]]
         self._client = sdk_client
         self._limiter = HostRateLimiter(60.0 / requests_per_minute, sleep=sleep)
         self._max_attempts = max_attempts
@@ -106,6 +116,22 @@ class GeminiClient:
         self._backoff = wait_exponential_jitter(initial=2, max=60, jitter=2)
 
     async def generate(self, request: LLMRequest) -> LLMResult:
+        overloaded: list[str] = []
+        for model in self.models:
+            try:
+                return await self._generate_with(model, request)
+            except LLMOverloadedError as exc:
+                overloaded.append(f"{model}: {exc.code}")
+                if model != self.models[-1]:
+                    log.warning(
+                        "llm_fallback", step=request.step, overloaded=model, error=str(exc)[:160]
+                    )
+        raise LLMUnavailableError(
+            f"{request.step}: all Gemini models unavailable ({', '.join(overloaded)})"
+        )
+
+    async def _generate_with(self, model: str, request: LLMRequest) -> LLMResult:
+        """One model, with retries. Raises LLMOverloadedError if it stays overloaded."""
         from google.genai import types
 
         config = types.GenerateContentConfig(
@@ -122,6 +148,7 @@ class GeminiClient:
             wait=self._wait_seconds,
             retry=retry_if_exception(_is_retryable),
             sleep=self._sleep,
+            before_sleep=lambda state: _log_retry(request.step, state),
             reraise=True,
         )
         started = time.monotonic()
@@ -130,18 +157,22 @@ class GeminiClient:
                 with attempt:
                     await self._limiter.wait("gemini")
                     response = await self._client.aio.models.generate_content(
-                        model=self.model, contents=request.prompt, config=config
+                        model=model, contents=request.prompt, config=config
                     )
         except Exception as exc:
-            if _is_retryable(exc) or _is_api_error(exc):
-                raise LLMUnavailableError(f"{request.step}: Gemini call failed: {exc}") from exc
+            if _is_overloaded(exc):
+                raise LLMOverloadedError(getattr(exc, "code", "connection"), str(exc)) from exc
+            if _is_api_error(exc):  # 429 after back-off, or another 4xx
+                raise LLMUnavailableError(
+                    f"{request.step}: Gemini call failed ({model}): {_explain(exc)}"
+                ) from exc
             raise
 
         usage = _usage(response)
         log.info(
             "llm_call",
             step=request.step,
-            model=self.model,
+            model=model,
             thinking_level=request.thinking_level,
             prompt_tokens=usage.prompt,
             output_tokens=usage.output,
@@ -149,7 +180,7 @@ class GeminiClient:
             total_tokens=usage.total,
             seconds=round(time.monotonic() - started, 1),
         )
-        return LLMResult(text=response.text or "", usage=usage)
+        return LLMResult(text=response.text or "", usage=usage, model=model)
 
     def _wait_seconds(self, retry_state: RetryCallState) -> float:
         error = retry_state.outcome.exception() if retry_state.outcome else None
@@ -157,6 +188,32 @@ class GeminiClient:
         if suggested is not None:
             return min(suggested, _MAX_RETRY_DELAY_SECONDS)
         return self._backoff(retry_state)
+
+
+class LLMOverloadedError(LLMError):
+    """One model stayed overloaded after its retries (internal: triggers the fallback)."""
+
+    def __init__(self, code: object, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _is_overloaded(error: BaseException | None) -> bool:
+    """Server-side capacity problems (503 'high demand', other 5xx, dropped connections)."""
+    if isinstance(error, httpx.TransportError):
+        return True
+    return _is_api_error(error) and getattr(error, "code", None) in _OVERLOADED_CODES
+
+
+def _log_retry(step: str, state: RetryCallState) -> None:
+    error = state.outcome.exception() if state.outcome else None
+    log.warning(
+        "llm_retry",
+        step=step,
+        attempt=state.attempt_number,
+        wait_seconds=round(state.next_action.sleep, 1) if state.next_action else None,
+        error=str(error)[:200],
+    )
 
 
 def _is_api_error(error: BaseException | None) -> bool:
@@ -168,7 +225,27 @@ def _is_api_error(error: BaseException | None) -> bool:
 def _is_retryable(error: BaseException | None) -> bool:
     if isinstance(error, httpx.TransportError):  # timeouts, dropped connections
         return True
+    if _quota_exhausted(error):
+        return False  # retrying within minutes can only fail again
     return _is_api_error(error) and getattr(error, "code", None) in _RETRYABLE_CODES
+
+
+def _quota_exhausted(error: BaseException | None) -> bool:
+    """A 429 that asks for a longer wait than we retry for: a daily quota, not a per-minute one.
+    (Seen live 2026-11-26: the free tier's 20 requests/day, retryDelay ~18 h.)"""
+    delay = _suggested_delay(error)
+    return (
+        getattr(error, "code", None) == 429
+        and delay is not None
+        and (delay > _MAX_RETRY_DELAY_SECONDS)
+    )
+
+
+def _explain(error: BaseException) -> str:
+    if _quota_exhausted(error):
+        hours = (_suggested_delay(error) or 0) / 3600
+        return f"quota exhausted, Gemini asks to wait {hours:.1f} h: {error}"
+    return str(error)
 
 
 def _suggested_delay(error: BaseException | None) -> float | None:
@@ -266,7 +343,7 @@ class FakeLLMClient:
             text = self._answer(request)
         else:
             text = self._queue[request.step].pop(0)
-        return LLMResult(text=text, usage=self._usage)
+        return LLMResult(text=text, usage=self._usage, model=self.model)
 
     def calls(self, step: str) -> list[LLMRequest]:
         return [r for r in self.requests if r.step == step]

@@ -76,6 +76,23 @@ def test_small_wording_slip_is_kept_but_flagged() -> None:
     assert "fuzzy quote match" in stats.flagged_items[0].reason
 
 
+def test_fuzzy_match_never_forgives_a_changed_number() -> None:
+    """Seen when tampering with a real HDFC Bank summary: changing 18.8% to 21.8% in both the
+    value and the quote still matched 99%, and 21.8 then counted as "in its quote"."""
+    quote = "Revenue for the quarter grew 9% year-on-year to ₹1,234 crore"  # the call said 8%
+    summary, stats = run(key_metrics=[metric("9%", quote)])
+    assert summary.key_metrics == []
+    assert "quote has number(s) 9 that the transcript passage doesn't" in (
+        stats.dropped_items[0].reason
+    )
+
+
+def test_fuzzy_match_with_the_right_numbers_is_kept() -> None:
+    quote = "Revenue for the quarter grew 8% year on year to ₹1,234 crore!"  # punctuation slips
+    summary, stats = run(key_metrics=[metric("₹1,234 crore", quote)])
+    assert len(summary.key_metrics) == 1 and stats.dropped == 0
+
+
 def test_ellipsis_quotes_are_checked_part_by_part() -> None:
     quote = "Revenue for the quarter grew 8% ... EBITDA margin improved by 40 bps"
     summary, _ = run(management_commentary=[point("Growth and margins.", quote)])
@@ -141,6 +158,10 @@ def test_number_format_variants_match(value: str) -> None:
         ("1.2 lakh crore", {Decimal("1.2")}),
         ("Q2 FY27 and H1", set()),  # labels, not numbers
         ("$5.2 bn, 1.5x", {Decimal("5.2"), Decimal("1.5")}),
+        ("September'26 EOP loan growth", {Decimal("2026")}),
+        ("Rs.60,900 Crores and Rs.271", {Decimal("60900"), Decimal("271")}),  # Airtel's style
+        ("as of Mar ’27", {Decimal("2027")}),
+        ("FY'27 and Q2'27 stay labels", {Decimal("27")}),  # not months: left alone
     ],
 )
 def test_numbers_in(text: str, expected: set) -> None:

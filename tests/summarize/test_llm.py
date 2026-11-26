@@ -2,8 +2,8 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
+import httpx
 import pytest
 from google.genai import errors, types
 
@@ -16,58 +16,26 @@ from concalliq.summarize.llm import (
     ResponseCache,
 )
 from tests.factories import FakeSleep
+from tests.summarize.gemini_stub import (
+    FALLBACK,
+    LITE,
+    PRIMARY,
+    FakeModels,
+    gemini_client,
+    overloaded,
+    quota_error,
+    response,
+)
 
 REQUEST = LLMRequest(
     step="map", system="rules", prompt="the chunk", schema={"type": "object"}, thinking_level="low"
 )
 
 
-def response(text: str = '{"ok": true}') -> SimpleNamespace:
-    usage = SimpleNamespace(
-        prompt_token_count=1200,
-        candidates_token_count=300,
-        thoughts_token_count=150,
-        total_token_count=1650,
-    )
-    return SimpleNamespace(text=text, usage_metadata=usage)
-
-
-class FakeModels:
-    """Stands in for `client.aio.models`: replays outcomes and records each call."""
-
-    def __init__(self, *outcomes: Any) -> None:
-        self.outcomes = list(outcomes)
-        self.calls: list[dict[str, Any]] = []
-
-    async def generate_content(self, *, model: str, contents: str, config: Any) -> Any:
-        self.calls.append({"model": model, "contents": contents, "config": config})
-        outcome = self.outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-
 def client(
     models: FakeModels, sleep: FakeSleep | None = None, max_attempts: int = 3
 ) -> GeminiClient:
-    return GeminiClient(
-        api_key="unused",
-        model="gemini-3.8-flash",
-        requests_per_minute=6000,
-        max_attempts=max_attempts,
-        timeout_seconds=30,
-        sdk_client=SimpleNamespace(aio=SimpleNamespace(models=models)),
-        sleep=sleep or FakeSleep(),
-    )
-
-
-def quota_error(delay: str | None = "17s") -> errors.ClientError:
-    details = (
-        [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay}]
-        if delay
-        else []
-    )
-    return errors.ClientError(429, {"error": {"code": 429, "message": "quota", "details": details}})
+    return gemini_client(models, sleep=sleep, max_attempts=max_attempts)
 
 
 async def test_request_config_temperature_schema_and_thinking_level() -> None:
@@ -85,6 +53,7 @@ async def test_request_config_temperature_schema_and_thinking_level() -> None:
     assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
     assert result.text == '{"ok": true}'
     assert result.usage == TokenUsage(prompt=1200, output=300, thinking=150, total=1650)
+    assert result.model == PRIMARY
 
 
 async def test_reduce_uses_its_own_thinking_level() -> None:
@@ -107,8 +76,7 @@ async def test_429_waits_for_the_suggested_delay_then_succeeds() -> None:
 
 async def test_503_backs_off_exponentially() -> None:
     sleep = FakeSleep()
-    overloaded = errors.ServerError(503, {"error": {"code": 503, "message": "overloaded"}})
-    models = FakeModels(overloaded, overloaded, response())
+    models = FakeModels(overloaded(), overloaded(), response())
     await client(models, sleep).generate(REQUEST)
     backoffs = [s for s in sleep.calls if s > 0.1]
     assert len(backoffs) == 2
@@ -119,6 +87,66 @@ async def test_gives_up_after_max_attempts_with_a_clear_error() -> None:
     with pytest.raises(LLMUnavailableError, match="map: Gemini call failed"):
         await client(models, max_attempts=3).generate(REQUEST)
     assert len(models.calls) == 3
+
+
+async def test_503_after_its_retries_falls_back_to_the_next_model() -> None:
+    models = FakeModels(overloaded(), overloaded(), response())
+
+    result = await gemini_client(models, fallbacks=[FALLBACK, LITE], max_attempts=2).generate(
+        REQUEST
+    )
+
+    assert models.models_called() == [PRIMARY, PRIMARY, FALLBACK]  # retried first, then moved on
+    assert result.model == FALLBACK and result.text == '{"ok": true}'
+
+
+async def test_dropped_connections_also_fall_back() -> None:
+    models = FakeModels(httpx.ConnectError("connection reset"), response())
+    result = await gemini_client(models, fallbacks=[LITE], max_attempts=1).generate(REQUEST)
+    assert models.models_called() == [PRIMARY, LITE] and result.model == LITE
+
+
+async def test_429_backs_off_but_never_falls_back() -> None:
+    """A rate limit is not an outage: another model would only spread the problem."""
+    sleep = FakeSleep()
+    models = FakeModels(quota_error("17s"), quota_error("17s"))
+
+    with pytest.raises(LLMUnavailableError, match="429"):
+        await gemini_client(models, fallbacks=[LITE], sleep=sleep, max_attempts=2).generate(REQUEST)
+
+    assert models.models_called() == [PRIMARY, PRIMARY]  # LITE never tried
+    assert 17.0 in sleep.calls  # it did back off as the API asked
+
+
+async def test_daily_quota_is_not_retried_and_says_how_long_to_wait() -> None:
+    """Free tier, 20 requests/day: Gemini answers 429 with retryDelay ~18 h. Retrying in a
+    minute can only fail again, so give up at once (the filing is postponed, not failed)."""
+    models = FakeModels(quota_error("65256s"))
+    with pytest.raises(LLMUnavailableError, match=r"quota exhausted, Gemini asks to wait 18\.1 h"):
+        await gemini_client(models, fallbacks=[LITE], max_attempts=4).generate(REQUEST)
+    assert models.models_called() == [PRIMARY]
+
+
+async def test_a_rate_limited_fallback_stops_the_chain() -> None:
+    models = FakeModels(overloaded(), quota_error())
+    with pytest.raises(LLMUnavailableError, match="429"):
+        await gemini_client(models, fallbacks=[FALLBACK, LITE], max_attempts=1).generate(REQUEST)
+    assert models.models_called() == [PRIMARY, FALLBACK]
+
+
+async def test_every_model_overloaded_names_them_all() -> None:
+    models = FakeModels(*[overloaded() for _ in range(4)])
+    with pytest.raises(
+        LLMUnavailableError,
+        match=rf"map: all Gemini models unavailable \({PRIMARY}: 503, {LITE}: 503\)",
+    ):
+        await gemini_client(models, fallbacks=[LITE], max_attempts=2).generate(REQUEST)
+    assert models.models_called() == [PRIMARY, PRIMARY, LITE, LITE]
+
+
+def test_the_chain_starts_with_the_primary_and_skips_repeats() -> None:
+    llm = gemini_client(FakeModels(), fallbacks=[PRIMARY, LITE])
+    assert llm.model == PRIMARY and llm.models == [PRIMARY, LITE]
 
 
 async def test_bad_request_is_not_retried() -> None:
@@ -155,6 +183,7 @@ def test_disabled_cache_stores_nothing(tmp_path: Path) -> None:
 
 async def test_fake_client_records_requests() -> None:
     fake = FakeLLMClient(queue={"map": ["one", "two"]})
-    assert (await fake.generate(REQUEST)).text == "one"
+    first = await fake.generate(REQUEST)
+    assert (first.text, first.model) == ("one", "fake-model")
     assert (await fake.generate(REQUEST)).text == "two"
     assert len(fake.calls("map")) == 2

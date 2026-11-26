@@ -294,6 +294,16 @@ class Repository:
             await session.flush()
             return Filing.model_validate(row)
 
+    async def set_status_reason(self, filing_id: int, reason: str) -> Filing:
+        """Note why a filing is waiting, without changing its status or counting an attempt
+        (e.g. "summary postponed": the LLM API is down, which is not the filing's fault)."""
+        async with self._sessionmaker.begin() as session:
+            row = await self._get_filing_row(session, filing_id)
+            row.status_reason = reason[:MAX_ERROR_LENGTH]
+            row.updated_at = utcnow()
+            await session.flush()
+            return Filing.model_validate(row)
+
     async def record_failure(self, filing_id: int, error: str, *, max_attempts: int) -> Filing:
         """Record one failed attempt at the filing's current stage.
 

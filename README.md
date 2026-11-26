@@ -28,6 +28,7 @@ uv run python -m concalliq extract 14                              # one filing 
 uv run python -m concalliq extract some/transcript.pdf             # any PDF, read-only
 uv run python -m concalliq summarize 14                            # needs GEMINI_API_KEY
 uv run python -m concalliq summarize --pending
+uv run python -m concalliq summarize 14 130 --again                # redo SUMMARIZED ones (new prompt / model)
 ```
 
 Clean transcripts are written to `data/text/<company>/FYxx-Qn.txt`, summaries to
@@ -122,6 +123,22 @@ source (`Repository.get_sources`), so summaries can cite them all.
 
 LLM answers are cached on disk, so re-running costs no quota; token usage is logged per call.
 
+**When Gemini is overloaded or rate limited:**
+- **503 / 5xx / dropped connection:** retried with exponential backoff. If the model is still
+  overloaded, the same call moves to the next model in `GEMINI_FALLBACK_MODELS` (default
+  `gemini-3.6-flash,gemini-3.5-flash-lite`: a full Flash model first, a lite one last).
+  Not `gemini-3.7-flash`: on the free tier its requests count against `gemini-3.8-flash`'s quota.
+- **429 (rate limit / quota):** backs off as long as Gemini's `retryDelay` asks, but never
+  switches model. A 429 that asks for more than 90 s (the free tier's daily limit of 20 requests
+  per model answers "retry in ~18 h") is not retried at all: it postpones right away.
+- **Which model wrote a summary:** recorded per call (`meta.calls`) and overall
+  (`meta.models_used`), and named in the Markdown footer. A fallback model is called out there.
+  Fallback answers are cached under the fallback's own name, so once the primary model is back
+  it is asked again.
+- **If every model is down, or the quota is spent:** the filing stays `EXTRACTED`, no attempt is
+  counted, and `status_reason` says "summary postponed, will retry: ...". The run then stops,
+  and the next run picks the filing up again.
+
 ### Summary schema
 
 The assignment's fields, unchanged: `company, scrip_code, nse_symbol, quarter, call_date, source,
@@ -133,8 +150,9 @@ Extensions:
 - `period` and `unit` on key metrics.
 - `sources`: every exchange filing (and company-website PDF) of the transcript.
 - `tone`: label, score (-1..1) and rationale.
-- `meta`: model, prompt version, chunk and LLM call counts, tokens, transcript SHA-256 and the
-  verification stats (kept / dropped / flagged, with reasons).
+- `meta`: model (configured) and `models_used` (actually answered), every call (`calls`: step,
+  model, cached, tokens), prompt version, chunk and LLM call counts, tokens, transcript SHA-256
+  and the verification stats (kept / dropped / flagged, with reasons).
 
 ## Filing lifecycle
 

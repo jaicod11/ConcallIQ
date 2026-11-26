@@ -9,8 +9,17 @@ import pytest
 from concalliq.models import Company, Document, Exchange, Filing, FilingStatus
 from concalliq.storage import Repository
 from concalliq.summarize.llm import FakeLLMClient, LLMRequest, LLMUnavailableError, ResponseCache
+from concalliq.summarize.prompts import MAP_SYSTEM, PROMPT_VERSION
 from concalliq.summarize.service import SummarizeReport, SummarizeService
 from tests.factories import make_discovered_filing
+from tests.summarize.gemini_stub import (
+    LITE,
+    PRIMARY,
+    ModelsByName,
+    gemini_client,
+    overloaded,
+    response,
+)
 from tests.summarize.sample_call import call_transcript, ev, map_answer, reduce_answer
 
 
@@ -49,6 +58,12 @@ def service(repo: Repository, data_dir: Path, llm: FakeLLMClient, **options) -> 
 
 def answers(request: LLMRequest) -> str:
     return map_answer() if request.step == "map" else reduce_answer()
+
+
+def gemini_answers(config: object) -> object:
+    """`answers`, for the SDK stand-in (it only sees the config, so tell steps apart by it)."""
+    is_map = getattr(config, "system_instruction", None) == MAP_SYSTEM
+    return response(map_answer() if is_map else reduce_answer())
 
 
 async def test_end_to_end_summary_is_verified_saved_and_marked(
@@ -154,19 +169,113 @@ async def test_invalid_json_twice_fails_the_filing_clearly(
     assert "map: the model returned invalid JSON twice" in (failed.last_error or "")
 
 
-async def test_api_unavailable_counts_an_attempt_and_retries_later(
+async def test_api_outage_is_not_the_filings_fault_and_stops_the_run(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    """A Gemini 503 / quota error leaves filings untouched (no attempt counted), and the run
+    stops instead of hitting the same outage for every other filing."""
+    first = await extracted_filing(repo, company, "first")
+    second = await extracted_filing(repo, company, "second")
+
+    def down(request: LLMRequest) -> str:
+        raise LLMUnavailableError("map: Gemini call failed: 503 UNAVAILABLE")
+
+    llm = FakeLLMClient(down)
+    report = await service(repo, data_dir, llm).run()
+
+    assert report.api_unavailable and len(report.failures) == 1
+    assert len(llm.requests) == 1  # the second filing was not tried
+    for filing in (first, second):
+        after = await repo.get_filing(filing.id)
+        assert after is not None
+        assert (after.status, after.attempts) == (FilingStatus.EXTRACTED, 0)
+
+
+async def test_fallback_model_is_recorded_in_meta_markdown_and_status_reason(
     repo: Repository, company: Company, data_dir: Path
 ) -> None:
     filing = await extracted_filing(repo, company)
+    sdk = ModelsByName({PRIMARY: overloaded(), LITE: gemini_answers})
 
-    def down(request: LLMRequest) -> str:
-        raise LLMUnavailableError("map: Gemini call failed: 429 quota")
+    report = await service(
+        repo, data_dir, gemini_client(sdk, fallbacks=[LITE], max_attempts=1)
+    ).run()
 
-    await service(repo, data_dir, FakeLLMClient(down)).run()
+    [summary] = report.summarized
+    assert summary.meta.model == PRIMARY  # what was configured
+    assert summary.meta.models_used == [LITE]  # what actually answered
+    assert [(c.step, c.model) for c in summary.meta.calls][-1] == ("reduce", LITE)
+    assert {c.model for c in summary.meta.calls} == {LITE}
+    markdown = await repo.get_summary_markdown(filing.id)
+    assert markdown is not None
+    assert (
+        f"({LITE}: fallback because {PRIMARY} was unavailable, prompt {PROMPT_VERSION};" in markdown
+    )
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED
+    assert (
+        after.status_reason == f"summarised with fallback model {LITE} ({PRIMARY} was unavailable)"
+    )
 
+
+async def test_primary_back_online_is_not_served_fallback_answers_from_the_cache(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    """Fallback answers are cached under the fallback's name; the primary asks afresh."""
+    await extracted_filing(repo, company, "first")
+    during_outage = ModelsByName({PRIMARY: overloaded(), LITE: gemini_answers})
+    await service(
+        repo, data_dir, gemini_client(during_outage, fallbacks=[LITE], max_attempts=1)
+    ).run()
+
+    second = await extracted_filing(repo, company, "second")  # same transcript, same prompts
+    recovered = ModelsByName({PRIMARY: gemini_answers, LITE: gemini_answers})
+    report = await service(repo, data_dir, gemini_client(recovered, fallbacks=[LITE])).run(
+        [second.id]
+    )
+
+    [summary] = report.summarized
+    assert set(recovered.models_called()) == {PRIMARY}
+    assert summary.meta.cached_calls == 0 and summary.meta.models_used == [PRIMARY]
+    assert all(not call.cached and call.model == PRIMARY for call in summary.meta.calls)
+
+
+async def test_all_models_down_leaves_the_filing_extracted_with_a_clear_reason(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    down = ModelsByName({PRIMARY: overloaded(), LITE: overloaded()})
+
+    report = await service(repo, data_dir, gemini_client(down, fallbacks=[LITE])).run()
+
+    assert report.api_unavailable and report.summarized == []
     after = await repo.get_filing(filing.id)
     assert after is not None
-    assert (after.status, after.attempts) == (FilingStatus.EXTRACTED, 1)  # will be retried
+    assert (after.status, after.attempts) == (FilingStatus.EXTRACTED, 0)  # not FAILED
+    assert after.status_reason == (
+        "summary postponed, will retry: map: all Gemini models unavailable "
+        f"({PRIMARY}: 503, {LITE}: 503)"
+    )
+
+    # The next run, once Gemini answers again, summarises it and replaces the note.
+    healthy = ModelsByName({PRIMARY: gemini_answers})
+    await service(repo, data_dir, gemini_client(healthy)).run()
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED
+    assert after.status_reason == f"summarised by {PRIMARY}"
+
+
+async def test_a_note_like_promoted_to_canonical_survives_a_normal_summary(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    await repo.set_status_reason(filing.id, "promoted to canonical: filing 9 was a cover letter")
+
+    await service(repo, data_dir, FakeLLMClient(answers)).run()
+
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED
+    assert after.status_reason == "promoted to canonical: filing 9 was a cover letter"
 
 
 async def test_rerun_uses_the_cache_and_spends_no_quota(
@@ -262,3 +371,32 @@ async def test_company_website_source_is_recorded_with_the_exchange_url(
         ("exchange_filing", filing.attachment_url),  # the exchange filing URL is kept
         ("company_website", website),
     ]
+
+
+async def test_again_resummarises_and_replaces_a_fallback_summary(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    """Once the primary model is back, a fallback model's summary can be redone with it."""
+    filing = await extracted_filing(repo, company)
+    during_outage = ModelsByName({PRIMARY: overloaded(), LITE: gemini_answers})
+    await service(
+        repo, data_dir, gemini_client(during_outage, fallbacks=[LITE], max_attempts=1)
+    ).run()
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+
+    refused = SummarizeReport()
+    healthy = gemini_client(ModelsByName({PRIMARY: gemini_answers}))
+    await service(repo, data_dir, healthy).summarize(summarized, refused)
+    assert refused.summarized == [] and "--again" in refused.failures[0]
+
+    report = SummarizeReport()
+    await service(repo, data_dir, healthy).summarize(summarized, report, again=True)
+
+    [summary] = report.summarized
+    assert summary.meta.models_used == [PRIMARY]
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and stored.meta.models_used == [PRIMARY]
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED
+    assert after.status_reason == f"summarised by {PRIMARY}"

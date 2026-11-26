@@ -131,7 +131,8 @@ async def test_html_page_or_unreachable_link_means_website_only(
 
     [skipped] = report.skipped
     assert skipped.id == filing.id
-    assert skipped.status_reason == f"transcript only on company website: {page}"
+    assert (skipped.status_reason or "").startswith(f"transcript only on company website: {page} (")
+    assert str(error) in (skipped.status_reason or "")
 
 
 async def test_html_page_is_not_crawled(
@@ -158,7 +159,9 @@ async def test_html_page_is_not_crawled(
             report = await service.run()
 
     assert route.call_count == 1 and pdf_route.call_count == 0
-    assert report.skipped[0].status_reason == f"transcript only on company website: {page}"
+    reason = report.skipped[0].status_reason or ""
+    assert reason.startswith(f"transcript only on company website: {page} (")
+    assert "HTML page with no transcript PDF link(s) for Q2 FY27" in reason
 
 
 async def test_skipped_cover_letter_promotes_the_other_exchange_copy(
@@ -218,3 +221,92 @@ async def test_linked_pdf_already_held_by_another_filing_makes_this_a_duplicate(
     duplicate = next(f for f in report.duplicates if f.id == bse.id)
     assert duplicate.canonical_id == nse.id
     assert "links to the same PDF" in (duplicate.status_reason or "")
+
+
+# ---------------------------------------------------------------------- one level into an HTML page
+
+IR_PAGE = "https://investors.acme.example/transcripts.aspx"
+
+
+def ir_page(*links: tuple[str, str]) -> str:
+    anchors = "".join(f'<li><a href="{href}">{text}</a></li>' for href, text in links)
+    return f"<!DOCTYPE html><html><body><h1>Transcripts</h1><ul>{anchors}</ul></body></html>"
+
+
+async def run_with_page(
+    repo: Repository,
+    company: Company,
+    data_dir: Path,
+    tmp_path: Path,
+    html: str,
+    pdfs: dict[str, bytes],
+) -> tuple[list[str], object]:
+    fetched: list[str] = []
+
+    async def fetch(url: str) -> bytes:
+        fetched.append(url)
+        if url == IR_PAGE:
+            return html.encode()
+        if url in pdfs:
+            return pdfs[url]
+        raise FetchError(f"HTTP 404 for {url}")
+
+    await downloaded(
+        repo,
+        company,
+        data_dir,
+        cover_letter_pdf(tmp_path / "l.pdf", link=IR_PAGE),
+        announcement_id="letter",
+        exchange=Exchange.BSE,
+    )
+    report = await service_with(repo, data_dir, fetch).run()
+    return fetched, report
+
+
+async def test_single_matching_pdf_one_level_down_is_used(
+    repo: Repository, company: Company, data_dir: Path, tmp_path: Path
+) -> None:
+    good = "https://investors.acme.example/files/Q2FY27-Earnings-Call-Transcript.pdf"
+    html = ir_page(
+        ("/files/Q2FY27-Earnings-Call-Transcript.pdf", "Q2 FY27 Earnings Call Transcript"),
+        ("/files/Q1FY27-Earnings-Call-Transcript.pdf", "Q1 FY27 Earnings Call Transcript"),
+        ("/files/Q2FY27-Investor-Presentation.pdf", "Q2 FY27 Investor Presentation"),
+        ("https://other.example/Q2FY27-transcript.pdf", "Q2 FY27 transcript (other site)"),
+        ("/about-us", "About us"),
+    )
+    real = transcript_pdf(tmp_path / "real.pdf").read_bytes()
+
+    fetched, report = await run_with_page(repo, company, data_dir, tmp_path, html, {good: real})
+
+    assert fetched == [IR_PAGE, good]  # the page, then the one matching PDF: nothing else
+    [extracted] = report.extracted
+    document = await repo.get_document(extracted.id)
+    assert document is not None
+    assert (document.source, document.source_url) == (DocumentSource.COMPANY_WEBSITE, good)
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        ([("/files/Q1FY27-transcript.pdf", "Q1 FY27 transcript")], "no transcript PDF link"),
+        (
+            [("/files/a.pdf", "Q2 FY27 transcript"), ("/files/b.pdf", "Transcript - October 2026")],
+            "2 transcript PDF link(s)",
+        ),
+        ([], "no transcript PDF link"),  # e.g. a page rendered by JavaScript: no links in HTML
+    ],
+)
+async def test_no_or_ambiguous_match_keeps_the_filing_skipped(
+    repo: Repository,
+    company: Company,
+    data_dir: Path,
+    tmp_path: Path,
+    links: list[tuple[str, str]],
+    expected: str,
+) -> None:
+    fetched, report = await run_with_page(repo, company, data_dir, tmp_path, ir_page(*links), {})
+
+    assert fetched == [IR_PAGE]  # never guessed, never crawled further
+    reason = report.skipped[0].status_reason or ""
+    assert reason.startswith(f"transcript only on company website: {IR_PAGE} (")
+    assert expected in reason

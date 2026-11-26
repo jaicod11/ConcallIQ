@@ -6,6 +6,8 @@ To update the snapshot after an intended change: UPDATE_SNAPSHOTS=1 uv run pytes
 import os
 from pathlib import Path
 
+import pytest
+
 from concalliq.models import CallSession, KeyMetric
 from concalliq.summarize.markdown import render_markdown
 from tests.factories import make_summary
@@ -40,3 +42,39 @@ def test_media_call_questions_are_labelled() -> None:
     )
     rendered = render_markdown(summary.model_copy(update={"notable_qa": [qa]}))
     assert "**Q — Meghna Sen (CNBC-TV18) (media call):**" in rendered
+
+
+def test_footer_names_the_model_and_calls_out_a_fallback() -> None:
+    summary = make_summary()
+    primary = summary.meta.model
+    assert f"*AI-generated summary ({primary}, prompt" in render_markdown(summary)
+
+    fell_back = summary.meta.model_copy(update={"models_used": [primary, "gemini-3.5-flash-lite"]})
+    rendered = render_markdown(summary.model_copy(update={"meta": fell_back}))
+    assert (
+        f"({primary}, gemini-3.5-flash-lite: fallback because {primary} was unavailable, prompt"
+        in rendered
+    )
+
+
+def test_footer_counts_answers_served_from_the_cache() -> None:
+    summary = make_summary()
+    cached = summary.meta.model_copy(update={"llm_calls": 0, "cached_calls": 3})
+    rendered = render_markdown(summary.model_copy(update={"meta": cached}))
+    assert "2 chunks, 3 LLM calls, 3 from cache)" in rendered
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "shown"),
+    [
+        ("5.2", "$ bn", "| 5.2 $ bn |"),  # Infosys: the unit only in `unit`
+        ("21%", "%", "| 21% |"),  # already in the value: not repeated
+        ("₹1,234 crore", "₹ crore", "| ₹1,234 crore |"),  # said, just not side by side
+        ("19.32", "INR", "| 19.32 INR |"),
+        ("44 basis points", "bps", "| 44 basis points |"),  # HDFC Bank: not "... bps"
+        ("1.74", "", "| 1.74 |"),
+    ],
+)
+def test_metric_values_show_their_unit_once(value: str, unit: str, shown: str) -> None:
+    metric = KeyMetric(id="km1", metric="X", value=value, unit=unit, evidence=[])
+    assert shown in render_markdown(make_summary(key_metrics=[metric]))

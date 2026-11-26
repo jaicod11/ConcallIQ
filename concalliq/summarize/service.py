@@ -9,12 +9,15 @@ yields quote-level evidence for every item, and it is what makes long transcript
   5. render Markdown; save to data/summaries/<company>/<FYxx-Qn>.json/.md and the DB.
 Every LLM call goes through the disk cache first and retries once on invalid JSON.
 Only canonical filings are summarised: status EXTRACTED (never DUPLICATE / SUPERSEDED /
-SKIPPED). Invalid JSON twice -> FAILED; API unavailable (quota, outage) -> one failed attempt,
-retried on the next run.
+SKIPPED). Invalid JSON twice -> FAILED. API unavailable (quota, or every model in the fallback
+chain overloaded) -> the filing stays EXTRACTED with a "summary postponed" status_reason (it isn't
+the filing's fault, so no attempt is counted) and the run stops early, because every other filing
+would hit the same outage; the next run tries again.
 """
 
 import hashlib
 import json
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -31,6 +34,7 @@ from concalliq.models import (
     ExtractedTranscript,
     Filing,
     FilingStatus,
+    LLMCallRecord,
     SummaryMeta,
     SummarySource,
     TokenUsage,
@@ -44,6 +48,7 @@ from concalliq.summarize.llm import (
     LLMError,
     LLMOutputError,
     LLMRequest,
+    LLMResult,
     LLMUnavailableError,
     ResponseCache,
 )
@@ -62,6 +67,10 @@ log = get_logger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
+# status_reason of an EXTRACTED filing whose summary waits for the LLM API to come back.
+POSTPONED_NOTE = "summary postponed"
+_SUMMARISED_NOTE = "summarised"  # start of the notes this stage writes on success
+
 
 class MissingApiKeyError(LLMError):
     """GEMINI_API_KEY is not configured."""
@@ -71,6 +80,7 @@ class MissingApiKeyError(LLMError):
 class SummarizeReport:
     summarized: list[ConcallSummary] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    api_unavailable: bool = False  # the run stopped early because the LLM API was down
 
 
 @dataclass
@@ -80,6 +90,11 @@ class _CallStats:
     calls: int = 0
     cached: int = 0
     usage: TokenUsage = field(default_factory=TokenUsage)
+    records: list[LLMCallRecord] = field(default_factory=list)  # every call, cache hits too
+
+    def models_used(self) -> list[str]:
+        """Models that answered, in order of first use (a fallback shows up here)."""
+        return list(dict.fromkeys(record.model for record in self.records))
 
 
 class SummarizeService:
@@ -118,13 +133,22 @@ class SummarizeService:
         for filing in pending:
             if filing_ids is None or filing.id in filing_ids:
                 await self.summarize(filing, report)
+                if report.api_unavailable:
+                    log.warning("summarize_run_stopped", reason="LLM API unavailable")
+                    break
         return report
 
-    async def summarize(self, filing: Filing, report: SummarizeReport) -> None:
-        if filing.status is not FilingStatus.EXTRACTED:
+    async def summarize(
+        self, filing: Filing, report: SummarizeReport, *, again: bool = False
+    ) -> None:
+        """Summarise one canonical EXTRACTED filing. `again=True` also re-summarises a
+        SUMMARIZED one (after a prompt change, or to replace a fallback model's summary)."""
+        allowed = {FilingStatus.EXTRACTED} | ({FilingStatus.SUMMARIZED} if again else set())
+        if filing.status not in allowed:
             # DUPLICATE / SUPERSEDED / SKIPPED are never summarised: their canonical filing is.
             report.failures.append(
                 f"filing {filing.id} is {filing.status}, not a canonical EXTRACTED transcript"
+                + ("" if again else " (use again=True / --again to re-summarise)")
             )
             return
         company = await self._repo.get_company(filing.company_id)
@@ -141,18 +165,31 @@ class SummarizeService:
             log.warning("summary_failed", filing_id=filing.id, error=str(exc))
             return
         except LLMUnavailableError as exc:
-            await self._fail_attempt(filing, str(exc), report)
+            # Quota or every model overloaded: not the filing's fault, so it stays EXTRACTED
+            # (no attempt counted) and the next run retries it. The note says why it waits.
+            if filing.status is FilingStatus.EXTRACTED:  # a re-run keeps its old summary
+                await self._repo.set_status_reason(
+                    filing.id, f"{POSTPONED_NOTE}, will retry: {exc}"
+                )
+            report.api_unavailable = True
+            report.failures.append(f"filing {filing.id}: {exc} (not counted; will retry)")
+            log.warning("llm_unavailable", filing_id=filing.id, error=str(exc)[:200])
             return
 
         markdown = render_markdown(summary)
         self._write_files(company, filing, summary, markdown)
         await self._repo.save_summary(summary, markdown)
-        await self._repo.transition(filing.id, FilingStatus.SUMMARIZED)
+        reason = _summarized_reason(filing, summary.meta)
+        if filing.status is FilingStatus.EXTRACTED:
+            await self._repo.transition(filing.id, FilingStatus.SUMMARIZED, reason=reason)
+        elif reason is not None:  # re-summarised: already SUMMARIZED, just update the note
+            await self._repo.set_status_reason(filing.id, reason)
         report.summarized.append(summary)
 
     async def build_summary(
         self, filing: Filing, company: Company, transcript: ExtractedTranscript
     ) -> ConcallSummary:
+        started = time.monotonic()
         meta = transcript.metadata
         chunks = chunk_turns(
             transcript.turns, budget_tokens=self._chunk_tokens, overlap_chars=self._overlap_chars
@@ -202,6 +239,8 @@ class SummarizeService:
                 transcript_sha256=hashlib.sha256(transcript.text.encode()).hexdigest(),
                 tokens=stats.usage,
                 thinking_levels=dict(self._thinking),
+                models_used=stats.models_used(),
+                calls=stats.records,
             ),
             **{section: getattr(merged, section) for section in SECTIONS},
         )
@@ -212,9 +251,10 @@ class SummarizeService:
             min_score=self._min_score,
         )
         _log_verification(filing, check)
-        return verified.model_copy(
-            update={"meta": verified.meta.model_copy(update={"verification": check})}
+        final_meta = verified.meta.model_copy(
+            update={"verification": check, "duration_seconds": round(time.monotonic() - started, 1)}
         )
+        return verified.model_copy(update={"meta": final_meta})
 
     async def _structured(
         self, step: str, system: str, prompt: str, model: type[T], stats: _CallStats
@@ -228,6 +268,8 @@ class SummarizeService:
             schema=llm_schema(model),
             thinking_level=self._thinking[step],
         )
+        # Look up under the primary model only: an answer a fallback model gave during an outage
+        # is stored under that model's name, so it is never replayed once the primary is back.
         cached = self._cache.get(self._llm.model, request)
         if cached is not None:
             try:
@@ -236,30 +278,36 @@ class SummarizeService:
                 pass  # an old, incompatible answer: ask again
             else:
                 stats.cached += 1
+                stats.records.append(LLMCallRecord(step=step, model=self._llm.model, cached=True))
                 log.info("llm_cache_hit", step=step)
                 return parsed
 
-        text = await self._call(request, stats)
+        result = await self._call(request, stats)
         try:
-            parsed = model.model_validate_json(text)
+            parsed = model.model_validate_json(result.text)
         except ValidationError as first_error:
             log.warning("llm_invalid_json", step=step, error=_short(first_error))
             retry = replace(request, prompt=request.prompt + _retry_note(first_error))
-            text = await self._call(retry, stats)
+            result = await self._call(retry, stats)
             try:
-                parsed = model.model_validate_json(text)
+                parsed = model.model_validate_json(result.text)
             except ValidationError as second_error:
                 raise LLMOutputError(
                     f"{step}: the model returned invalid JSON twice ({_short(second_error)})"
                 ) from second_error
-        self._cache.put(self._llm.model, request, text)
+        self._cache.put(result.model or self._llm.model, request, result.text)
         return parsed
 
-    async def _call(self, request: LLMRequest, stats: _CallStats) -> str:
+    async def _call(self, request: LLMRequest, stats: _CallStats) -> LLMResult:
         result = await self._llm.generate(request)
         stats.calls += 1
         stats.usage = stats.usage + result.usage
-        return result.text
+        stats.records.append(
+            LLMCallRecord(
+                step=request.step, model=result.model or self._llm.model, tokens=result.usage
+            )
+        )
+        return result
 
     async def _sources(self, filing: Filing) -> tuple[str, str | None, list[SummarySource]]:
         """Top-level source + URL (the assignment's fields) and every place it was published."""
@@ -353,6 +401,22 @@ def _with_unique_ids(output: ReduceOutput) -> ReduceOutput:
     return output.model_copy(update=updates)
 
 
+def _summarized_reason(filing: Filing, meta: SummaryMeta) -> str | None:
+    """status_reason for a new summary, or None to keep the current note.
+
+    A new note only when there is something to say: a fallback model wrote (part of) the
+    summary, or an old note of ours ("summary postponed", "summarised with fallback ...") must
+    not outlive what it described. Otherwise a note like "promoted to canonical: ..." stays.
+    """
+    fallbacks = [name for name in meta.models_used if name != meta.model]
+    if fallbacks:
+        names = ", ".join(fallbacks)
+        return f"{_SUMMARISED_NOTE} with fallback model {names} ({meta.model} was unavailable)"
+    if (filing.status_reason or "").startswith((POSTPONED_NOTE, _SUMMARISED_NOTE)):
+        return f"{_SUMMARISED_NOTE} by {meta.model}"
+    return None
+
+
 def _file_stem(summary: ConcallSummary) -> str:
     """'Q2 FY27' -> 'FY27-Q2' (same naming as data/text/)."""
     if not summary.quarter:
@@ -405,6 +469,7 @@ def build_summarize_service(
             requests_per_minute=settings.gemini_requests_per_minute,
             max_attempts=settings.gemini_max_attempts,
             timeout_seconds=settings.gemini_timeout_seconds,
+            fallback_models=settings.fallback_models,
         )
     return SummarizeService(
         repo,

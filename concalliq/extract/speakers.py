@@ -334,15 +334,23 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
     sessions = _sessions_by_paragraph(paragraphs)
     raw_turns: list[tuple[Label, list[str]]] = []
     turn_sessions: list[CallSession] = []
+    in_title_page = False  # between a new call's title line and its first speaker
     for index in range(start, len(paragraphs)):
         if index in in_list:
             continue  # e.g. the second call's participants list inside the same PDF
+        if sessions[index] != sessions[index - 1] and _session_title(paragraphs[index]):
+            in_title_page = True  # the next call's title page: structure, not speech
+            # A title page usually starts with the company name line just above the title.
+            previous_texts = raw_turns[-1][1] if raw_turns else []
+            if len(previous_texts) > 1 and looks_like_title_line(previous_texts[-1]):
+                previous_texts.pop()
         candidate = candidates[index]
         if candidate is not None and accepted(index):
+            in_title_page = False
             label, rest = candidate
             raw_turns.append((label, [rest] if rest else []))
             turn_sessions.append(sessions[index])
-        else:
+        elif not in_title_page:
             raw_turns[-1][1].append(paragraphs[index])
 
     turns = [
@@ -380,6 +388,8 @@ def _session_title(paragraph: str) -> CallSession | None:
     """
     if len(paragraph.split()) > _MAX_TITLE_WORDS or re.search(r"https?://|www\.", paragraph):
         return None
+    if re.search(r"[.?!]$", paragraph.strip()):
+        return None  # a sentence ("Thanks for the earnings call.") is speech, not a title
     if _MEDIA_TITLE.search(paragraph):
         return CallSession.MEDIA_CALL
     if _EARNINGS_TITLE.search(paragraph):

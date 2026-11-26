@@ -8,7 +8,7 @@ from concalliq.extract.speakers import (
     parse_participants,
     split_turns,
 )
-from concalliq.models import SpeakerRole
+from concalliq.models import CallSession, SpeakerRole
 
 M, MGMT, A, U = (
     SpeakerRole.MODERATOR,
@@ -241,3 +241,37 @@ def test_dash_heading_is_not_a_speaker() -> None:
     )
     assert [speaker for speaker, *_ in turns] == ["Moderator", "Ravi Kumar"]
     assert "Key Highlights – Strong Quarter" in turns[1][3]
+
+
+def test_media_call_then_earnings_call_split_like_icici_bank() -> None:
+    """ICICI Bank files both calls in one PDF: the media call first (journalists from news
+    outlets), then the earnings call (analysts from brokerages). Each call opens with its own
+    title line, and the questioners must land in the right session."""
+    split = split_turns(
+        [
+            "Media conference call for quarter ended September 30, 2026",
+            "Moderator: We welcome you all to ICICI Bank's results conference call with "
+            "Mr. Sandeep Batra.",
+            "Sandeep Batra: Good evening. Profit after tax grew 20.1%.",
+            "Moderator: The first question is from Ashish Agashe from PTI.",
+            "Ashish Agashe: What about deposit growth?",
+            "Sandeep Batra: Deposits grew well.",
+            "Moderator: Thank you. This brings the conference call to an end.",
+            "Earnings conference call - Quarter ended September 30, 2026 (Q2-2027)",
+            "Moderator: Ladies and gentlemen, welcome to ICICI Bank Limited Q2 FY27 Earnings "
+            "Conference Call.",
+            "Sandeep Batra: Thank you. Let me take you through the results.",
+            "Moderator: We'll take our first question from the line of Mahrukh Adajania from "
+            "Tara Capital.",
+            "Mahrukh Adajania: On corporate growth, is it temporary?",
+            "Sandeep Batra: No, it is broad based.",
+        ],
+        company_name="ICICI Bank Ltd",
+    )
+    sessions = {(t.speaker, t.organization): t.session for t in split.turns if t.role is A}
+    assert sessions == {
+        ("Ashish Agashe", "PTI"): CallSession.MEDIA_CALL,
+        ("Mahrukh Adajania", "Tara Capital"): CallSession.EARNINGS_CALL,
+    }
+    media = [t for t in split.turns if t.session is CallSession.MEDIA_CALL]
+    assert media[-1].text == "Thank you. This brings the conference call to an end."

@@ -78,7 +78,7 @@ def _metrics(metrics: list[KeyMetric]) -> str:
     rows = ["| Metric | Value | Period | Context |", "|---|---|---|---|"]
     for m in metrics:
         rows.append(
-            f"| {_cell(m.metric)} | {_cell(m.value)} | {_cell(m.period) or '—'} | "
+            f"| {_cell(m.metric)} | {_cell(_value(m))} | {_cell(m.period) or '—'} | "
             f"{_cell(m.context) or '—'} |"
         )
     evidence = "\n".join(f"- **{m.metric}**\n{_quotes(m.evidence)}" for m in metrics)
@@ -130,12 +130,44 @@ def _footer(summary: ConcallSummary) -> str:
     check = meta.verification
     return (
         "---\n\n"
-        f"*AI-generated summary ({meta.model}, prompt {meta.prompt_version}; "
-        f"{meta.chunk_count} chunks, {meta.llm_calls} LLM calls). Every item is backed by a "
+        f"*AI-generated summary ({_models(summary)}, prompt {meta.prompt_version}; "
+        f"{meta.chunk_count} chunks, {_calls(summary)}). Every item is backed by a "
         "verbatim quote that a program checked against the transcript; items that could not be "
         f"verified were removed ({check.kept} kept, {check.dropped} dropped, {check.flagged} "
         "flagged). Check important figures against the source filing.*"
     )
+
+
+def _models(summary: ConcallSummary) -> str:
+    """The model(s) that wrote the summary; a fallback model is called out, not hidden."""
+    meta = summary.meta
+    used = meta.models_used or [meta.model]
+    if used == [meta.model]:
+        return meta.model
+    return f"{', '.join(used)}: fallback because {meta.model} was unavailable"
+
+
+# Short units and the words speakers use for them.
+_UNIT_WORDS = {"bps": "basis point", "bp": "basis point", "bn": "billion", "mn": "million"}
+
+
+def _value(metric: KeyMetric) -> str:
+    """The value with its unit, unless the value already says it ("21%", "₹1,234 crore").
+    Without this, "Large deal TCV 5.2" would hide that it is $ bn (seen with Infosys)."""
+    unit = (metric.unit or "").strip()
+    value = metric.value.lower()
+    parts = unit.lower().split()
+    # "₹ crore" is said by "₹1,234 crore"; "bps" by "44 basis points".
+    if all(part in value or _UNIT_WORDS.get(part, part) in value for part in parts):
+        return metric.value
+    return f"{metric.value} {unit}"
+
+
+def _calls(summary: ConcallSummary) -> str:
+    """LLM answers the summary is built from; a re-run served from the cache says so."""
+    meta = summary.meta
+    total = meta.llm_calls + meta.cached_calls
+    return f"{total} LLM calls" + (f", {meta.cached_calls} from cache" if meta.cached_calls else "")
 
 
 def _cell(text: str) -> str:

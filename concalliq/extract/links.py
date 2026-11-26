@@ -12,8 +12,10 @@ Exchange and regulator sites are never candidates: we already have their copy.
 
 import re
 from dataclasses import dataclass
+from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import pymupdf
 
@@ -103,3 +105,93 @@ def _is_pdf_url(url: str) -> bool:
 
 def _clean_url(url: str) -> str:
     return url.strip().rstrip(".,;:)]'\"")
+
+
+# ---------------------------------------------------------------------- one level into an HTML page
+#
+# When a cover letter's link is an investor-relations HTML page, we look at that ONE page (no
+# JavaScript, no further crawling) for a PDF on the same site whose link text or URL says
+# "transcript" and names the filing's quarter or call month. Only an unambiguous single match
+# is used.
+
+
+# Not \b: in "Transcript_October_2026.pdf" the "_" is a word character, so \b never fires.
+_START = r"(?<![a-z0-9])"
+_END = r"(?![a-z0-9])"
+
+
+class _AnchorParser(HTMLParser):
+    """Collects (href, visible text) for every <a> on a page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: list[tuple[str, str]] = []
+        self._href: str | None = None
+        self._text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self._href = dict(attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._href is not None:
+            self.anchors.append((self._href, " ".join("".join(self._text).split())))
+            self._href = None
+
+
+@dataclass(frozen=True)
+class PageLink:
+    url: str
+    text: str
+
+
+def pdf_links_on_page(html: str, page_url: str) -> list[PageLink]:
+    """PDF links on the same site as the page (absolute URLs, de-duplicated)."""
+    parser = _AnchorParser()
+    parser.feed(html)
+    page_site = _registrable((urlparse(page_url).hostname or "").lower())
+    found: dict[str, PageLink] = {}
+    for href, text in parser.anchors:
+        url = urljoin(page_url, href.strip())
+        host = (urlparse(url).hostname or "").lower()
+        if _is_pdf_url(url) and host and _registrable(host) == page_site:
+            found.setdefault(url, PageLink(url, text))
+    return list(found.values())
+
+
+def period_patterns(
+    quarter: tuple[int, int] | None, call_date: date | None
+) -> list[re.Pattern[str]]:
+    """Ways a transcript link can name the quarter (Q2 FY27, Q2FY2026-27, ...) or call month."""
+    patterns = []
+    if quarter is not None:
+        fiscal_year, number = quarter
+        end, start = fiscal_year % 100, (fiscal_year - 1) % 100
+        year = rf"(?:fy[\s_-]*)?(?:(?:20)?{start:02d}[\s_-]*(?:20)?{end:02d}|(?:20)?{end:02d})"
+        patterns.append(
+            re.compile(rf"{_START}q[\s_-]*{number}[\s_/-]*(?:h[12][\s_-]*)?{year}{_END}", re.I)
+        )
+    if call_date is not None:
+        month = call_date.strftime("%B")
+        patterns.append(
+            re.compile(rf"{_START}{month[:3]}(?:{month[3:]})?[\s_-]*{call_date.year}{_END}", re.I)
+        )
+    return patterns
+
+
+def matching_transcript_links(
+    links: list[PageLink], quarter: tuple[int, int] | None, call_date: date | None
+) -> list[PageLink]:
+    """Links that say "transcript" and name the filing's quarter or call month."""
+    patterns = period_patterns(quarter, call_date)
+    matches = []
+    for link in links:
+        haystack = f"{link.text} {unquote(link.url)}"
+        if _TRANSCRIPT_WORDS.search(haystack) and any(p.search(haystack) for p in patterns):
+            matches.append(link)
+    return matches

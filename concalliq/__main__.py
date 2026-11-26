@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -242,19 +243,24 @@ def _print_transcript(transcript: ExtractedTranscript, show_turns: int, indent: 
 
 @app.command()
 def summarize(
-    filing_id: int | None = typer.Argument(None, help="A canonical EXTRACTED filing id."),
+    filing_ids: Annotated[
+        list[int] | None, typer.Argument(help="Canonical EXTRACTED filing ids.")
+    ] = None,
     pending: bool = typer.Option(False, "--pending", help="Summarise every EXTRACTED filing."),
+    again: bool = typer.Option(
+        False, "--again", help="Also re-summarise SUMMARIZED filings (replaces their summary)."
+    ),
 ) -> None:
     """(Temporary) Summarise a transcript with Gemini (map-reduce + grounding check)."""
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
-    if filing_id is None and not pending:
-        typer.echo("error: give a filing id, or use --pending", err=True)
+    if not filing_ids and not pending:
+        typer.echo("error: give filing ids, or use --pending", err=True)
         raise typer.Exit(2)
-    asyncio.run(_run_summarize(settings, filing_id))
+    asyncio.run(_run_summarize(settings, filing_ids or [], again=again))
 
 
-async def _run_summarize(settings: Settings, filing_id: int | None) -> None:
+async def _run_summarize(settings: Settings, filing_ids: list[int], *, again: bool) -> None:
     settings.ensure_dirs()
     engine = create_engine(settings.database_url)
     try:
@@ -265,13 +271,16 @@ async def _run_summarize(settings: Settings, filing_id: int | None) -> None:
         except MissingApiKeyError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from exc
-        if filing_id is not None:
-            filing = await repo.get_filing(filing_id)
-            if filing is None:
-                typer.echo(f"error: no filing #{filing_id}", err=True)
-                raise typer.Exit(2)
+        if filing_ids:
             report = SummarizeReport()
-            await service.summarize(filing, report)
+            for filing_id in filing_ids:
+                filing = await repo.get_filing(filing_id)
+                if filing is None:
+                    typer.echo(f"error: no filing #{filing_id}", err=True)
+                    raise typer.Exit(2)
+                await service.summarize(filing, report, again=again)
+                if report.api_unavailable:
+                    break  # the others would hit the same outage
         else:
             report = await service.run()
         for summary in report.summarized:
@@ -288,8 +297,13 @@ def _print_summary(summary: ConcallSummary) -> None:
     typer.echo(
         f"  {meta.chunk_count} chunks, {meta.llm_calls} LLM calls ({meta.cached_calls} cached), "
         f"{meta.tokens.total:,} tokens (prompt {meta.tokens.prompt:,}, output "
-        f"{meta.tokens.output:,}, thinking {meta.tokens.thinking:,})"
+        f"{meta.tokens.output:,}, thinking {meta.tokens.thinking:,}), {meta.duration_seconds:.0f} s"
     )
+    used = meta.models_used or [meta.model]
+    fallback = (
+        " (FALLBACK: primary " + meta.model + " was unavailable)" if used != [meta.model] else ""
+    )
+    typer.echo(f"  model: {', '.join(used)}{fallback}")
     typer.echo(
         f"  verification: {check.kept} kept, {check.dropped} dropped, {check.flagged} flagged"
     )

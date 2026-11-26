@@ -7,7 +7,10 @@ from typing import Any
 from concalliq.models import CallSession
 from concalliq.summarize.chunker import Chunk
 
-PROMPT_VERSION = "v1"
+# v2 (2026-11-26, after reviewing real HDFC Bank / Infosys summaries): complete extraction per
+# part (one Q&A per questioner, qualitative outlook, guidance changes from -> to), period vs
+# comparison in key metrics, no metric repeated as commentary, no invented cause in the TL;DR.
+PROMPT_VERSION = "v2"
 
 MAP_SYSTEM = """\
 You extract facts from ONE PART of an Indian listed company's earnings call transcript, for a
@@ -24,20 +27,29 @@ Rules:
    no totals. Copy every number exactly as spoken, with its unit (crore, lakh, %, bps, $ mn).
 4. If a section has nothing in this part, return an empty list. Missing is better than guessed.
 5. Attribute correctly: management statements come from management speakers, questions from
-   analysts or journalists.
+   analysts or journalists. Take figures from management; use a figure an analyst states only if
+   management never does.
+6. Be complete within this part: extract every distinct item. A later merge step keeps the best
+   ones, so do not pre-select.
 
 Sections:
 - management_commentary: notable management statements on performance, demand, margins,
-  strategy, capital allocation. `text` is one plain sentence.
-- guidance: forward-looking statements, targets, outlook ranges, with their caveats.
+  strategy, capital allocation. `text` is one plain sentence. Do not restate a bare figure that
+  belongs in key_metrics; commentary says what management thinks or why.
+- guidance: forward-looking statements: targets, outlook ranges and qualitative outlook (e.g.
+  "margins should improve from Q4"), with their caveats. If guidance was changed and this part
+  states the old and the new value, say both ("revised from X to Y").
 - segment_performance: a business segment, geography or vertical (`segment`) and how it did
   (`notes`).
 - key_metrics: reported figures. `metric` (e.g. "Net interest margin"), `value` exactly as spoken
-  (e.g. "4.18%"), `period` only if stated (e.g. "Q2 FY27", "YoY", "QoQ", "H1 FY27"), `unit`,
-  and a short `context`.
-- notable_qa: substantive questions and the management answers. `question` and `answer` are short
-  summaries in your words; `asked_by` is "Name (Firm)" as given in the turn label; the evidence
-  quotes are verbatim (one from the question, one from the answer).
+  (e.g. "4.18%"), `period` = the period the value is for, only if stated (e.g. "Q2 FY27",
+  "H1 FY27", "FY27", "Sep-26"), `unit`, and a short `context`. A comparison (YoY, QoQ, "vs 9% a
+  year ago", "13 bps lower") is not a period: put it in `context`.
+- notable_qa: one item for every analyst or journalist who asks a substantive question in this
+  part (skip audio checks, thanks and congratulations); several questions from one person can be
+  one item. `question` and `answer` are short summaries in your words; `asked_by` is
+  "Name (Firm)" from the turn label, without the role; the evidence quotes are verbatim (one
+  from the question, one from the answer).
 - risks: risks, headwinds or uncertainties management or analysts raised.
 Leave every `id` empty.
 """
@@ -51,10 +63,11 @@ Rules:
 1. Use ONLY the candidate items given. Do not add facts. Copy evidence quotes exactly as they
    appear in the candidates; never edit, combine or invent a quote.
 2. De-duplicate: when items say the same thing, keep the single most specific one (with numbers
-   and period) and its evidence.
+   and period) and its evidence. A figure kept as a key metric is not repeated as
+   management_commentary. When guidance items show a revision, keep the one with old and new.
 3. Keep up to 10 management_commentary items, all distinct guidance and segment_performance items,
-   up to 15 key_metrics, the 5-8 sharpest notable_qa (substantive, not pleasantries), and up to
-   8 risks.
+   up to 15 key_metrics, the 5-8 sharpest notable_qa (substantive, not pleasantries; prefer one
+   per questioner, on different topics), and up to 8 risks.
 4. A call may have two sessions. earnings_call (with analysts) is the main content. Use
    media_call items only for management commentary the earnings call does not already cover.
    Media-call Q&A keeps the journalist and outlet in `asked_by` and session "media_call".
@@ -62,6 +75,8 @@ Rules:
    seg1... segment_performance, km1... key_metrics, qa1... notable_qa, r1... risks.
 6. tldr: 3 to 5 short lines written ONLY from the items you output. Each line lists, in
    `based_on`, the ids of the items it comes from. Use no number that is not in those items.
+   Do not link items with cause words ("driven by", "supported by", "due to") unless an item
+   says that is the cause. If guidance was revised, say so (from -> to) when the items state it.
 7. tone: `label` is positive, neutral, cautious or negative; `score` from -1 (very negative) to
    1 (very positive); `rationale` is one sentence based on the items.
 """

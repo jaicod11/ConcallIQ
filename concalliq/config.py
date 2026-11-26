@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # gemini-3.8-flash: newest Flash model, listed as free of charge on the free tier
     # (ai.google.dev pricing page, checked 2026-11-26).
     gemini_model: str = "gemini-3.8-flash"
+    # Tried in order, per call, only when the model before is overloaded (503 / 5xx after its
+    # retries). Never on 429 (rate limit): that just backs off. Comma-separated; "" = no fallback.
+    # Default checked on a free-tier key 2026-11-26: a full Flash model first, a lite one last.
+    # Not gemini-3.7-flash: its requests count against gemini-3.8-flash's daily quota.
+    gemini_fallback_models: str = "gemini-3.6-flash,gemini-3.5-flash-lite"
     gemini_requests_per_minute: int = Field(default=10, gt=0)
     # Thinking effort per step. The model defaults to "medium"; the map step only extracts
     # quotes from one chunk, so "low" is enough and cheaper. Values: minimal/low/medium/high.
@@ -118,6 +123,12 @@ class Settings(BaseSettings):
     def text_dir(self) -> Path:
         """Clean transcript text, as data/text/<company>/<quarter>.txt."""
         return self.data_dir / "text"
+
+    @property
+    def fallback_models(self) -> list[str]:
+        """GEMINI_FALLBACK_MODELS as a list, without blanks or the primary model itself."""
+        names = [name.strip() for name in self.gemini_fallback_models.split(",")]
+        return [name for name in names if name and name != self.gemini_model]
 
     @property
     def summaries_dir(self) -> Path:

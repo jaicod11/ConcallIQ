@@ -477,8 +477,17 @@ class TokenUsage(BaseModel):
         )
 
 
+class LLMCallRecord(BaseModel):
+    """One LLM call made for a summary (cache hits included, with zero tokens)."""
+
+    step: str  # map / reduce
+    model: str  # the model that actually answered
+    cached: bool = False
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+
+
 class SummaryMeta(BaseModel):
-    model: str
+    model: str  # the configured primary model
     prompt_version: str
     chunk_count: int
     llm_calls: int  # calls actually sent to the API (cache hits not counted)
@@ -488,6 +497,10 @@ class SummaryMeta(BaseModel):
     verification: VerificationStats = Field(default_factory=VerificationStats)
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     thinking_levels: dict[str, str] = Field(default_factory=dict)  # per step: map / reduce
+    duration_seconds: float = 0.0  # wall-clock time to build the summary (LLM calls dominate)
+    # Models that actually answered. Differs from [model] when a fallback had to be used.
+    models_used: list[str] = Field(default_factory=list)
+    calls: list[LLMCallRecord] = Field(default_factory=list)
 
 
 class ConcallSummary(BaseModel):

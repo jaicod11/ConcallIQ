@@ -177,6 +177,20 @@ async def test_transition_unknown_filing(repo: Repository) -> None:
         await repo.transition(42, FilingStatus.DOWNLOADED)
 
 
+async def test_status_reason_can_be_noted_without_changing_status_or_attempts(
+    repo: Repository, company: Company
+) -> None:
+    assert company.id is not None
+    filing = await repo.add_filing(make_discovered_filing(company.id))
+    assert filing is not None
+    filing = await repo.transition(filing.id, FilingStatus.DOWNLOADED)
+
+    noted = await repo.set_status_reason(filing.id, "summary postponed, will retry: 503")
+
+    assert (noted.status, noted.attempts) == (FilingStatus.DOWNLOADED, 0)
+    assert noted.status_reason == "summary postponed, will retry: 503"
+
+
 async def test_failure_keeps_status_until_max_attempts(repo: Repository, company: Company) -> None:
     assert company.id is not None
     filing = await repo.add_filing(make_discovered_filing(company.id))

@@ -11,12 +11,23 @@ def test_defaults_without_env_or_dotenv() -> None:
 
     assert settings.gemini_api_key is None
     assert settings.gemini_model == "gemini-3.8-flash"
+    assert settings.fallback_models == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
     assert settings.poll_interval_seconds == 60
     assert settings.data_dir == Path("data")
     assert settings.watchlist_path == Path("config/watchlist.yaml")
     assert settings.log_level == "INFO"
     assert settings.log_format == "console"
     assert settings.max_attempts == 3
+
+
+def test_fallback_models_are_parsed_without_blanks_or_the_primary() -> None:
+    settings = Settings(
+        _env_file=None,
+        gemini_model="gemini-3.8-flash",
+        gemini_fallback_models=" gemini-3.7-flash, ,gemini-3.8-flash,gemini-3.5-flash-lite ",
+    )
+    assert settings.fallback_models == ["gemini-3.7-flash", "gemini-3.5-flash-lite"]
+    assert Settings(_env_file=None, gemini_fallback_models="").fallback_models == []
 
 
 def test_database_url_defaults_to_sqlite_file_inside_data_dir(tmp_path: Path) -> None:
