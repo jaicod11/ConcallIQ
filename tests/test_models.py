@@ -1,0 +1,101 @@
+from datetime import UTC, datetime
+
+import pytest
+from pydantic import ValidationError
+
+from concalliq.models import (
+    ACTIVE_STATUSES,
+    ALLOWED_TRANSITIONS,
+    DiscoveredFiling,
+    Document,
+    FilingStatus,
+    InvalidTransitionError,
+    check_transition,
+    isin_check_digit_ok,
+)
+from tests.factories import IST, make_company, make_discovered_filing
+
+
+@pytest.mark.parametrize("isin", ["INE009A01021", "INE040A01034", "US0378331005"])  # last = Apple
+def test_isin_check_digit_accepts_real_isins(isin: str) -> None:
+    assert isin_check_digit_ok(isin)
+
+
+@pytest.mark.parametrize("isin", ["INE009A01022", "INE040A01035", "US0378331006"])
+def test_isin_check_digit_catches_typos(isin: str) -> None:
+    assert not isin_check_digit_ok(isin)
+
+
+def test_company_requires_an_exchange_code() -> None:
+    with pytest.raises(ValidationError, match="at least one of"):
+        make_company(nse_symbol=None, bse_scrip_code=None)
+
+
+def test_every_status_has_a_transition_entry() -> None:
+    assert set(ALLOWED_TRANSITIONS) == set(FilingStatus)
+
+
+def test_happy_path_is_allowed() -> None:
+    path = [
+        FilingStatus.DISCOVERED,
+        FilingStatus.DOWNLOADED,
+        FilingStatus.EXTRACTED,
+        FilingStatus.SUMMARIZED,
+    ]
+    for current, new in zip(path, path[1:], strict=False):
+        check_transition(current, new)  # does not raise
+
+
+@pytest.mark.parametrize(
+    ("current", "new"),
+    [
+        (FilingStatus.DISCOVERED, FilingStatus.EXTRACTED),  # can't skip a stage
+        (FilingStatus.DISCOVERED, FilingStatus.SUMMARIZED),
+        (FilingStatus.EXTRACTED, FilingStatus.DOWNLOADED),  # no going backwards
+        (FilingStatus.SUMMARIZED, FilingStatus.DISCOVERED),
+        (FilingStatus.FAILED, FilingStatus.SUMMARIZED),  # reset must restart from DISCOVERED
+        (FilingStatus.DISCOVERED, FilingStatus.DISCOVERED),
+    ],
+)
+def test_illegal_transitions_raise(current: FilingStatus, new: FilingStatus) -> None:
+    with pytest.raises(InvalidTransitionError):
+        check_transition(current, new)
+
+
+@pytest.mark.parametrize(
+    "terminal", [FilingStatus.SUMMARIZED, FilingStatus.SKIPPED, FilingStatus.AUDIO_ONLY]
+)
+def test_terminal_statuses_have_no_way_out(terminal: FilingStatus) -> None:
+    assert ALLOWED_TRANSITIONS[terminal] == frozenset()
+
+
+def test_every_active_status_can_be_classified_or_failed() -> None:
+    for status in ACTIVE_STATUSES:
+        assert {FilingStatus.SKIPPED, FilingStatus.AUDIO_ONLY, FilingStatus.FAILED} <= (
+            ALLOWED_TRANSITIONS[status]
+        )
+
+
+def test_timestamps_are_normalised_to_utc() -> None:
+    filing = make_discovered_filing(
+        company_id=1, announced_at=datetime(2026, 10, 20, 18, 30, tzinfo=IST)
+    )
+
+    assert filing.announced_at == datetime(2026, 10, 20, 13, 0, tzinfo=UTC)
+    assert filing.announced_at.tzinfo is UTC
+
+
+def test_discovered_filing_requires_timezone_aware_timestamp() -> None:
+    with pytest.raises(ValidationError, match="timezone"):
+        make_discovered_filing(company_id=1, announced_at=datetime(2026, 10, 20, 18, 30))
+
+
+def test_discovered_filing_requires_announcement_id() -> None:
+    with pytest.raises(ValidationError):
+        make_discovered_filing(company_id=1, exchange_announcement_id="")
+    assert isinstance(make_discovered_filing(company_id=1), DiscoveredFiling)
+
+
+def test_document_sha256_must_be_lowercase_hex() -> None:
+    with pytest.raises(ValidationError):
+        Document(filing_id=1, path="pdfs/a.pdf", sha256="NOT-A-HASH", size_bytes=10)

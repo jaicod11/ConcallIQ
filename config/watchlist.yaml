@@ -1,0 +1,63 @@
+# ConcallIQ watchlist: the companies whose concall transcripts we track.
+#
+# !! VERIFICATION STATUS: NOT YET VERIFIED !!
+# The NSE symbols, BSE scrip codes and ISINs below were filled in from memory.
+# Every ISIN passes the ISO 6166 check-digit test (so there are no single-character typos),
+# but that does NOT prove a code belongs to the company. All codes are
+# TO BE VERIFIED AGAINST LIVE EXCHANGE APIs IN PHASE 1. Update this header once done.
+#
+# Fields:
+#   name            display name
+#   nse_symbol      NSE trading symbol (optional if bse_scrip_code is given)
+#   bse_scrip_code  6-digit BSE scrip code, quoted so YAML keeps it as text
+#   isin            12-character ISIN (same on both exchanges)
+#   sector          free text, used for grouping in the UI
+
+companies:
+  - name: HDFC Bank Ltd
+    nse_symbol: HDFCBANK
+    bse_scrip_code: "500180"
+    isin: INE040A01034
+    sector: Banking
+
+  - name: ICICI Bank Ltd
+    nse_symbol: ICICIBANK
+    bse_scrip_code: "532174"
+    isin: INE090A01021
+    sector: Banking
+
+  - name: Infosys Ltd
+    nse_symbol: INFY
+    bse_scrip_code: "500209"
+    isin: INE009A01021
+    sector: IT Services
+
+  - name: Tata Consultancy Services Ltd
+    nse_symbol: TCS
+    bse_scrip_code: "532540"
+    isin: INE467B01029
+    sector: IT Services
+
+  - name: Maruti Suzuki India Ltd
+    nse_symbol: MARUTI
+    bse_scrip_code: "532500"
+    isin: INE585B01010
+    sector: Automobiles
+
+  - name: Sun Pharmaceutical Industries Ltd
+    nse_symbol: SUNPHARMA
+    bse_scrip_code: "524715"
+    isin: INE044A01036
+    sector: Pharmaceuticals
+
+  - name: Larsen & Toubro Ltd
+    nse_symbol: LT
+    bse_scrip_code: "500510"
+    isin: INE018A01030
+    sector: Engineering & Construction
+
+  - name: ITC Ltd
+    nse_symbol: ITC
+    bse_scrip_code: "500875"
+    isin: INE154A01025
+    sector: FMCG
