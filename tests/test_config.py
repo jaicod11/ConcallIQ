@@ -12,7 +12,7 @@ def test_defaults_without_env_or_dotenv() -> None:
     assert settings.gemini_api_key is None
     assert settings.gemini_model == "gemini-3.8-flash"
     assert settings.fallback_models == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
-    assert settings.poll_interval_seconds == 60
+    assert settings.poll_interval_seconds == 120
     assert settings.data_dir == Path("data")
     assert settings.watchlist_path == Path("config/watchlist.yaml")
     assert settings.log_level == "INFO"
@@ -129,3 +129,16 @@ def test_get_settings_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_settings_fixture_is_isolated(settings: Settings, data_dir: Path) -> None:
     assert settings.data_dir == data_dir
     assert settings.database_url.endswith(":memory:")
+
+
+def test_budget_defaults_and_per_model_limits() -> None:
+    settings = Settings(_env_file=None, gemini_daily_limits={"gemini-3.5-flash-lite": 500})
+    assert (settings.gemini_daily_limit, settings.gemini_budget_reserve) == (20, 2)
+    assert settings.daily_limit("gemini-3.8-flash") == 20
+    assert settings.daily_limit("gemini-3.5-flash-lite") == 500
+    assert settings.fallback_models == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]  # no 3.7
+
+
+def test_the_reserve_must_leave_room_for_summaries() -> None:
+    with pytest.raises(ValidationError, match="RESERVE must be below"):
+        Settings(_env_file=None, gemini_daily_limit=2, gemini_budget_reserve=2)

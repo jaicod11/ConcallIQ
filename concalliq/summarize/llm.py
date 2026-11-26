@@ -10,7 +10,8 @@ import json
 import re
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -24,8 +25,10 @@ from tenacity import (
 )
 
 from concalliq.logging import get_logger
-from concalliq.models import TokenUsage
+from concalliq.models import TokenUsage, utcnow
 from concalliq.net.http import HostRateLimiter
+from concalliq.summarize.budget import CallBudget
+from concalliq.timeutils import format_ist
 
 log = get_logger(__name__)
 
@@ -43,6 +46,16 @@ class LLMError(Exception):
 
 class LLMUnavailableError(LLMError):
     """The API could not answer (quota, outage, network) even after retries. Retry later."""
+
+
+class ModelUnavailableError(LLMError):
+    """One model can't answer right now (overloaded, or its daily quota is spent): the call
+    moves on to the next model in the chain. `retry_after` (seconds) is known for quotas."""
+
+    def __init__(self, reason: str, *, retry_after: float | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retry_after = retry_after
 
 
 class LLMOutputError(LLMError):
@@ -63,12 +76,26 @@ class LLMResult:
     text: str
     usage: TokenUsage = field(default_factory=TokenUsage)
     model: str = ""  # the model that actually answered (a fallback, if the primary was down)
+    fallback_reason: str = ""  # why the models before it were passed over, if any
 
 
 class LLMClient(Protocol):
-    model: str
+    model: str  # the primary model
+    models: list[str]  # the whole chain, primary first
 
-    async def generate(self, request: LLMRequest) -> LLMResult: ...
+    async def generate(
+        self, request: LLMRequest, *, models: Sequence[str] | None = None
+    ) -> LLMResult:
+        """Ask the chain `models` (default: all of them), in order. A summary may start further
+        down the chain when the primary has no budget left, and an upgrade of a fallback
+        summary passes [primary] only (falling back again would just spend another model's
+        quota on another fallback summary)."""
+        ...
+
+    def available_at(self, model: str) -> datetime | None:
+        """When `model` is expected to answer again (its quota resets), if it is known to be
+        unavailable now; else None."""
+        ...
 
 
 # ---------------------------------------------------------------------- Gemini
@@ -81,10 +108,17 @@ class GeminiClient:
     free-tier RPM limits; retries with exponential backoff on 429/5xx (honouring the delay the
     API suggests); token usage logged for every call.
 
-    Fallback chain: if a model is still overloaded (503 / 5xx / connection errors) after its
-    retries, the same call is tried with the next model in `fallback_models`. A 429 (rate limit /
-    quota) never falls back: another model would only spread the problem, so it just backs off
-    and then reports the API as unavailable. Each result says which model answered.
+    Fallback chain: the same call moves on to the next model in `fallback_models` when a model
+      - is still overloaded (503 / 5xx / connection errors) after its retries, or
+      - answers 429 with a retryDelay longer than we retry for (~90 s): its daily quota is
+        spent, so it is out for the day. It is remembered as unavailable until the quota
+        resets, so later calls skip it without spending a request.
+    A short 429 (per-minute rate limit) never falls back: it backs off as Gemini asks.
+    Each result says which model answered and why earlier ones were passed over.
+
+    With a `budget` (CallBudget), every request sent is counted per model and quota day, failed
+    ones too (the free tier counts them), and a model at its daily cap is skipped without a
+    request, like one whose quota Gemini said is spent (that is recorded in the budget too).
     """
 
     def __init__(
@@ -98,6 +132,8 @@ class GeminiClient:
         fallback_models: Sequence[str] = (),
         sdk_client: Any = None,  # injected in tests; normally built from api_key
         sleep: Callable[[float], Any] = asyncio.sleep,
+        now: Callable[[], datetime] = utcnow,
+        budget: CallBudget | None = None,
     ) -> None:
         if sdk_client is None:
             from google import genai
@@ -113,25 +149,46 @@ class GeminiClient:
         self._limiter = HostRateLimiter(60.0 / requests_per_minute, sleep=sleep)
         self._max_attempts = max_attempts
         self._sleep = sleep
+        self._now = now
+        self._budget = budget
         self._backoff = wait_exponential_jitter(initial=2, max=60, jitter=2)
+        # model -> when its daily quota resets (learnt from a 429's retryDelay).
+        self._unavailable_until: dict[str, datetime] = {}
 
-    async def generate(self, request: LLMRequest) -> LLMResult:
-        overloaded: list[str] = []
-        for model in self.models:
+    def available_at(self, model: str) -> datetime | None:
+        until = self._unavailable_until.get(model)
+        return until if until is not None and until > self._now() else None
+
+    async def generate(
+        self, request: LLMRequest, *, models: Sequence[str] | None = None
+    ) -> LLMResult:
+        passed_over: list[str] = []  # "model: why", for the result and the final error
+        for model in models or self.models:
+            until = self.available_at(model)
+            if until is not None:  # quota spent earlier: don't spend a request to hear it again
+                passed_over.append(f"{model}: quota spent until {until:%Y-%m-%d %H:%M} UTC")
+                continue
             try:
-                return await self._generate_with(model, request)
-            except LLMOverloadedError as exc:
-                overloaded.append(f"{model}: {exc.code}")
-                if model != self.models[-1]:
-                    log.warning(
-                        "llm_fallback", step=request.step, overloaded=model, error=str(exc)[:160]
-                    )
+                result = await self._generate_with(model, request)
+            except ModelUnavailableError as exc:
+                passed_over.append(f"{model}: {exc.reason}")
+                if exc.retry_after is not None:
+                    reset = self._now() + timedelta(seconds=exc.retry_after)
+                    self._unavailable_until[model] = reset
+                    if self._budget is not None:
+                        await self._budget.mark_exhausted(model)
+                log.warning("llm_model_unavailable", step=request.step, model=model, why=exc.reason)
+                continue
+            if passed_over:
+                log.warning("llm_fallback", step=request.step, model=model, passed_over=passed_over)
+            return replace(result, fallback_reason="; ".join(passed_over))
         raise LLMUnavailableError(
-            f"{request.step}: all Gemini models unavailable ({', '.join(overloaded)})"
+            f"{request.step}: all Gemini models unavailable ({'; '.join(passed_over)})"
         )
 
     async def _generate_with(self, model: str, request: LLMRequest) -> LLMResult:
-        """One model, with retries. Raises LLMOverloadedError if it stays overloaded."""
+        """One model, with retries. Raises ModelUnavailableError if it stays overloaded or its
+        daily quota is spent (the caller then tries the next model)."""
         from google.genai import types
 
         config = types.GenerateContentConfig(
@@ -155,16 +212,28 @@ class GeminiClient:
         try:
             async for attempt in retrying:
                 with attempt:
+                    await self._spend(model)  # every attempt is a request the quota counts
                     await self._limiter.wait("gemini")
-                    response = await self._client.aio.models.generate_content(
-                        model=model, contents=request.prompt, config=config
-                    )
+                    try:
+                        response = await self._client.aio.models.generate_content(
+                            model=model, contents=request.prompt, config=config
+                        )
+                    except Exception:
+                        await self._count(model, ok=False)
+                        raise
+                    await self._count(model, ok=True)
+        except ModelUnavailableError:
+            raise  # out of budget: the caller moves on to the next model
         except Exception as exc:
+            if _quota_exhausted(exc):
+                delay = _suggested_delay(exc) or 0.0
+                reason = f"429 daily quota spent, retry in {delay / 3600:.1f} h"
+                raise ModelUnavailableError(reason, retry_after=delay) from exc
             if _is_overloaded(exc):
-                raise LLMOverloadedError(getattr(exc, "code", "connection"), str(exc)) from exc
-            if _is_api_error(exc):  # 429 after back-off, or another 4xx
+                raise ModelUnavailableError(str(getattr(exc, "code", "connection error"))) from exc
+            if _is_api_error(exc):  # a short 429 still failing after back-off, or another 4xx
                 raise LLMUnavailableError(
-                    f"{request.step}: Gemini call failed ({model}): {_explain(exc)}"
+                    f"{request.step}: Gemini call failed ({model}): {exc}"
                 ) from exc
             raise
 
@@ -182,20 +251,26 @@ class GeminiClient:
         )
         return LLMResult(text=response.text or "", usage=usage, model=model)
 
+    async def _spend(self, model: str) -> None:
+        """Refuse to send a request the daily budget doesn't allow (checked per attempt, so
+        retries stop at the cap too)."""
+        if self._budget is None:
+            return
+        if await self._budget.remaining(model) <= 0:
+            limit = self._budget.limit(model)
+            resets = format_ist(self._budget.resets_at())
+            raise ModelUnavailableError(f"daily budget of {limit} requests used up until {resets}")
+
+    async def _count(self, model: str, *, ok: bool) -> None:
+        if self._budget is not None:
+            await self._budget.record(model, ok=ok)
+
     def _wait_seconds(self, retry_state: RetryCallState) -> float:
         error = retry_state.outcome.exception() if retry_state.outcome else None
         suggested = _suggested_delay(error)
         if suggested is not None:
             return min(suggested, _MAX_RETRY_DELAY_SECONDS)
         return self._backoff(retry_state)
-
-
-class LLMOverloadedError(LLMError):
-    """One model stayed overloaded after its retries (internal: triggers the fallback)."""
-
-    def __init__(self, code: object, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 def _is_overloaded(error: BaseException | None) -> bool:
@@ -239,13 +314,6 @@ def _quota_exhausted(error: BaseException | None) -> bool:
         and delay is not None
         and (delay > _MAX_RETRY_DELAY_SECONDS)
     )
-
-
-def _explain(error: BaseException) -> str:
-    if _quota_exhausted(error):
-        hours = (_suggested_delay(error) or 0) / 3600
-        return f"quota exhausted, Gemini asks to wait {hours:.1f} h: {error}"
-    return str(error)
 
 
 def _suggested_delay(error: BaseException | None) -> float | None:
@@ -317,6 +385,23 @@ class ResponseCache:
         path.write_text(json.dumps({"step": request.step, "text": text}), encoding="utf-8")
 
 
+class NoKeyLLMClient:
+    """Stands in when GEMINI_API_KEY is missing: every call is 'unavailable', so filings wait
+    as EXTRACTED (with that reason) instead of failing, and the rest of the pipeline runs."""
+
+    def __init__(self, model: str, fallback_models: Sequence[str] = ()) -> None:
+        self.model = model
+        self.models = [model, *[m for m in fallback_models if m != model]]
+
+    async def generate(
+        self, request: LLMRequest, *, models: Sequence[str] | None = None
+    ) -> LLMResult:
+        raise LLMUnavailableError(f"{request.step}: GEMINI_API_KEY is not set (see .env.example)")
+
+    def available_at(self, model: str) -> datetime | None:
+        return None
+
+
 # ---------------------------------------------------------------------- fake (tests)
 
 
@@ -329,21 +414,31 @@ class FakeLLMClient:
         *,
         queue: dict[str, list[str]] | None = None,
         model: str = "fake-model",
+        fallback_models: Sequence[str] = (),
         usage: TokenUsage | None = None,
     ) -> None:
         self.model = model
+        self.models = [model, *fallback_models]
         self._answer = answer
         self._queue = {step: list(answers) for step, answers in (queue or {}).items()}
         self._usage = usage or TokenUsage(prompt=100, output=50, thinking=10, total=160)
         self.requests: list[LLMRequest] = []
+        self.chains: list[list[str]] = []  # the `models` each request was sent with
 
-    async def generate(self, request: LLMRequest) -> LLMResult:
+    async def generate(
+        self, request: LLMRequest, *, models: Sequence[str] | None = None
+    ) -> LLMResult:
         self.requests.append(request)
+        self.chains.append(list(models or self.models))
         if self._answer is not None:
             text = self._answer(request)
         else:
             text = self._queue[request.step].pop(0)
-        return LLMResult(text=text, usage=self._usage, model=self.model)
+        # Answers as the first model it was asked for (a summary planned on a fallback model).
+        return LLMResult(text=text, usage=self._usage, model=(models or self.models)[0])
+
+    def available_at(self, model: str) -> datetime | None:
+        return None
 
     def calls(self, step: str) -> list[LLMRequest]:
         return [r for r in self.requests if r.step == step]

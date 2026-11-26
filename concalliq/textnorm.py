@@ -10,6 +10,9 @@ import unicodedata
 # A broken font maps the "ff" ligature to U+01AF. Every case in the TCS transcript fits:
 # "O\u01afcer" = Officer, "e\u01aficiency" = efficiency, "o\u01af" = off.
 _BROKEN_FF = re.compile("(?<=[A-Za-z])\u01af|\u01af(?=[a-z])")
+# The "Rupee Foradian" font (Infosys) draws the rupee sign as a backtick: "EPS ... at `19.32".
+# A backtick right before a digit is never anything else in a transcript.
+_RUPEE_AS_BACKTICK = re.compile(r"`(?=\d)")
 
 # Escapes, not literal characters, so every entry is visible when reading the code.
 _CHARACTER_FIXES = str.maketrans(
@@ -35,6 +38,7 @@ def normalise_text(text: str) -> str:
     """Unicode clean-up of a piece of text; no words are added, removed or reordered."""
     text = unicodedata.normalize("NFKC", text)  # ligatures, non-breaking spaces, "..." char
     text = _BROKEN_FF.sub("ff", text)
+    text = _RUPEE_AS_BACKTICK.sub("\u20b9", text)  # -> ₹
     text = text.translate(_CHARACTER_FIXES)
     return " ".join(text.split())
 

@@ -129,7 +129,9 @@ class FilingStatus(StrEnum):
     SKIPPED = "SKIPPED"  # not a transcript / irrelevant announcement
     AUDIO_ONLY = "AUDIO_ONLY"  # only an audio/video recording link, no transcript text (yet)
     DUPLICATE = "DUPLICATE"  # same document as `canonical_id` (e.g. its NSE/BSE twin)
-    SUPERSEDED = "SUPERSEDED"  # older upload replaced by a newer one on the same exchange
+    # An earlier announcement of the same call replaced by a later one (`canonical_id`): an
+    # older upload on the same exchange, or an audio-only announcement once its transcript is in.
+    SUPERSEDED = "SUPERSEDED"
 
 
 # Statuses the pipeline still works on. Failures can only be recorded against these.
@@ -163,7 +165,9 @@ ALLOWED_TRANSITIONS: dict[FilingStatus, frozenset[FilingStatus]] = {
     FilingStatus.SUMMARIZED: frozenset({FilingStatus.SUPERSEDED}),
     FilingStatus.FAILED: frozenset({FilingStatus.DISCOVERED}),  # manual reset / requeue
     FilingStatus.SKIPPED: frozenset(),
-    FilingStatus.AUDIO_ONLY: frozenset(),
+    # When the call's transcript is filed (and extracted), the audio-only announcement points
+    # at it, so the summary can list the recording as one of the call's sources.
+    FilingStatus.AUDIO_ONLY: frozenset({FilingStatus.SUPERSEDED}),
     # A copy goes back in the queue if the filing it duplicated turns out SKIPPED or FAILED,
     # so a real transcript is never lost behind a bad copy (see Repository._promote_next_copy).
     FilingStatus.DUPLICATE: frozenset({FilingStatus.DISCOVERED}),
@@ -263,6 +267,7 @@ class FilingSource(BaseModel):
     announced_at: UtcTimestamp
     status: FilingStatus
     is_canonical: bool
+    classification: Classification = Classification.TRANSCRIPT
 
 
 # --------------------------------------------------------------------------- stage outputs
@@ -385,12 +390,18 @@ class Evidence(BaseModel):
     speaker: str = ""
 
 
+# Set by the grounding check (never by the LLM): why a kept item is not fully backed by its
+# quotes, e.g. "term 'NIM' not in its evidence". Shown with a marker in the Markdown.
+Flags = Annotated[list[str], Field(default_factory=list)]
+
+
 class SummaryPoint(BaseModel):
     """An item of management_commentary, guidance or risks."""
 
     id: str = ""
     text: str
     evidence: list[Evidence] = Field(default_factory=list)
+    flags: Flags
 
 
 class SegmentNote(BaseModel):
@@ -398,6 +409,7 @@ class SegmentNote(BaseModel):
     segment: str
     notes: str
     evidence: list[Evidence] = Field(default_factory=list)
+    flags: Flags
 
 
 class KeyMetric(BaseModel):
@@ -405,9 +417,10 @@ class KeyMetric(BaseModel):
     metric: str
     value: str  # exactly as spoken, e.g. "₹25,339 crore", "4.18%", "40 bps"
     context: str = ""
-    period: str = ""  # e.g. "Q2 FY27", "YoY", "QoQ"; empty if not stated
+    period: str = ""  # e.g. "Q2 FY27", "H1 FY27"; empty if not stated
     unit: str = ""
     evidence: list[Evidence] = Field(default_factory=list)
+    flags: Flags
 
 
 class NotableQA(BaseModel):
@@ -417,6 +430,7 @@ class NotableQA(BaseModel):
     asked_by: str = ""  # "Name (Firm)", or "Name (Outlet)" for a journalist
     session: CallSession = CallSession.EARNINGS_CALL
     evidence: list[Evidence] = Field(default_factory=list)
+    flags: Flags
 
 
 class TldrLine(BaseModel):
@@ -424,6 +438,7 @@ class TldrLine(BaseModel):
 
     text: str
     based_on: list[str] = Field(default_factory=list)
+    flags: Flags
 
 
 ToneLabel = Literal["positive", "neutral", "cautious", "negative"]
@@ -484,6 +499,7 @@ class LLMCallRecord(BaseModel):
     model: str  # the model that actually answered
     cached: bool = False
     tokens: TokenUsage = Field(default_factory=TokenUsage)
+    fallback_reason: str = ""  # why the models before it were passed over, if any
 
 
 class SummaryMeta(BaseModel):
@@ -501,6 +517,48 @@ class SummaryMeta(BaseModel):
     # Models that actually answered. Differs from [model] when a fallback had to be used.
     models_used: list[str] = Field(default_factory=list)
     calls: list[LLMCallRecord] = Field(default_factory=list)
+
+
+class SummaryUpgrade(BaseModel):
+    """A summary written (partly) by a fallback model, queued to be redone with the primary
+    model once that is expected to answer again (e.g. when its daily quota resets)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    filing_id: int
+    due_at: UtcTimestamp
+    reason: str
+
+
+class LLMUsage(BaseModel):
+    """Requests sent to one model on one quota day (a day in US Pacific time, when Gemini's
+    free-tier quotas reset). Failed requests count too: the free tier counts them."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    model: str
+    quota_day: date
+    ok_calls: int = 0
+    failed_calls: int = 0
+    exhausted: bool = False  # Gemini said the daily quota is spent (a long-delay 429)
+
+    @property
+    def calls(self) -> int:
+        return self.ok_calls + self.failed_calls
+
+
+class LLMBudgetStatus(BaseModel):
+    """One model's daily request budget right now (for `summarize --plan` and /api/health)."""
+
+    model: str
+    quota_day: date
+    limit: int  # requests per quota day (free tier: 20)
+    reserve: int  # kept back for retries: not planned for new summaries
+    used: int  # ok + failed so far today (= limit once Gemini said the quota is spent)
+    failed: int
+    remaining: int  # limit - used: requests that may still be sent today
+    plannable: int  # remaining - reserve: what new summaries may be planned with
+    resets_at: UtcTimestamp
 
 
 class ConcallSummary(BaseModel):

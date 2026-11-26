@@ -150,6 +150,48 @@ class ExtractService:
 
         await self._apply_quarter_rule(filing, company, transcript, report)
 
+    async def reextract(self, filing: Filing, report: ExtractReport) -> None:
+        """Extract an EXTRACTED / SUMMARIZED filing's stored PDF again, replacing the stored
+        transcript and text file, e.g. after an extraction fix (like the Infosys rupee glyph).
+
+        Status, dedup decisions and summaries are left alone: re-summarise afterwards for the
+        summary to use the new text. A failure here is reported, not counted as an attempt
+        (the filing's earlier extraction still stands).
+        """
+        if filing.status not in (FilingStatus.EXTRACTED, FilingStatus.SUMMARIZED):
+            report.failures.append(f"filing {filing.id} is {filing.status}, not extracted yet")
+            return
+        company = await self._repo.get_company(filing.company_id)
+        document = await self._repo.get_document(filing.id)
+        old = await self._repo.get_transcript(filing.id)
+        if company is None or document is None:
+            report.failures.append(f"filing {filing.id}: no stored PDF or company")
+            return
+        try:
+            transcript = await asyncio.to_thread(
+                extract_pdf,
+                self._data_dir / document.path,
+                filing_id=filing.id,
+                company_name=company.name,
+                announced_at=filing.announced_at,
+                ocr_min_chars_per_page=self._ocr_min_chars_per_page,
+                ocr_dpi=self._ocr_dpi,
+            )
+        except ExtractError as exc:
+            report.failures.append(f"filing {filing.id}: re-extraction failed: {exc}")
+            return
+        if old is not None and old.metadata.quarter_label != transcript.metadata.quarter_label:
+            log.warning(
+                "reextract_quarter_changed",
+                filing_id=filing.id,
+                old=old.metadata.quarter_label,
+                new=transcript.metadata.quarter_label,
+            )
+        text_path = self._write_text(company, filing, transcript)
+        await self._repo.save_transcript(transcript, text_path=text_path)
+        report.extracted.append(filing)
+        log.info("transcript_reextracted", filing_id=filing.id, chars=transcript.char_count)
+
     async def _extract(
         self, filing: Filing, company: Company, pdf_path: Path, report: ExtractReport
     ) -> ExtractedTranscript | None:

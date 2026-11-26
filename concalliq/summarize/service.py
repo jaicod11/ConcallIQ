@@ -13,13 +13,24 @@ SKIPPED). Invalid JSON twice -> FAILED. API unavailable (quota, or every model i
 chain overloaded) -> the filing stays EXTRACTED with a "summary postponed" status_reason (it isn't
 the filing's fault, so no attempt is counted) and the run stops early, because every other filing
 would hit the same outage; the next run tries again.
+A summary that a fallback model wrote (all or part of) is queued for an upgrade
+(Repository.schedule_summary_upgrade): once the primary model is expected back (its quota
+resets), `upgrade()` redoes it with the primary only and replaces it.
+
+Free-tier budget (summarize/budget.py): before a summary starts, its calls are estimated (map
+chunks + 1 reduce) and it runs on the first model of the chain whose remaining daily budget,
+minus the reserve, fits. If none does it waits as EXTRACTED, "postponed: daily LLM budget
+exhausted, resumes after <time IST>". Summaries run one at a time, so a plan stays valid while
+it runs. `plan()` shows all this without calling the API (`summarize --plan`).
 """
 
+import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -28,19 +39,24 @@ from pydantic import BaseModel, ValidationError
 from concalliq.config import Settings
 from concalliq.logging import get_logger
 from concalliq.models import (
+    Classification,
     Company,
     ConcallSummary,
     DocumentSource,
     ExtractedTranscript,
     Filing,
+    FilingSource,
     FilingStatus,
+    LLMBudgetStatus,
     LLMCallRecord,
     SummaryMeta,
     SummarySource,
     TokenUsage,
     VerificationStats,
+    utcnow,
 )
 from concalliq.storage import Repository
+from concalliq.summarize.budget import CallBudget, choose_model, estimate_calls
 from concalliq.summarize.chunker import Chunk, chunk_turns
 from concalliq.summarize.llm import (
     GeminiClient,
@@ -50,6 +66,7 @@ from concalliq.summarize.llm import (
     LLMRequest,
     LLMResult,
     LLMUnavailableError,
+    NoKeyLLMClient,
     ResponseCache,
 )
 from concalliq.summarize.markdown import render_markdown
@@ -62,13 +79,17 @@ from concalliq.summarize.prompts import (
 )
 from concalliq.summarize.schema import ID_PREFIX, SECTIONS, MapOutput, ReduceOutput, llm_schema
 from concalliq.summarize.verify import verify_summary
+from concalliq.timeutils import format_ist
 
 log = get_logger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-# status_reason of an EXTRACTED filing whose summary waits for the LLM API to come back.
+# status_reason of an EXTRACTED filing whose summary waits for the LLM API to come back,
+# or (BUDGET_NOTE) for today's request budget to reset.
 POSTPONED_NOTE = "summary postponed"
+BUDGET_NOTE = "postponed: daily LLM budget exhausted"
+_UNLIMITED = 10**9  # plannable requests without a budget (tests, a paid key)
 _SUMMARISED_NOTE = "summarised"  # start of the notes this stage writes on success
 
 
@@ -81,6 +102,22 @@ class SummarizeReport:
     summarized: list[ConcallSummary] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
     api_unavailable: bool = False  # the run stopped early because the LLM API was down
+    # filing id -> when it can run: waiting for the daily budget to reset (not a failure)
+    postponed: dict[int, datetime] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SummaryPlan:
+    """What summarising one filing would take today, worked out without calling the API."""
+
+    filing_id: int
+    company: str
+    quarter: str | None
+    chunks: int
+    calls: int  # estimated requests: chunks + 1 reduce
+    model: str | None  # the model it would start on; None = postponed until `resumes_at`
+    upgrade: bool = False  # redo with the primary only (a fallback model wrote it)
+    resumes_at: datetime | None = None
 
 
 @dataclass
@@ -112,6 +149,10 @@ class SummarizeService:
         min_score: int = 92,
         map_thinking: str = "low",
         reduce_thinking: str = "medium",
+        key_terms: Sequence[str] = (),
+        upgrade_retry_minutes: int = 60,
+        budget: CallBudget | None = None,
+        now: Callable[[], datetime] = utcnow,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -123,6 +164,16 @@ class SummarizeService:
         self._overlap_chars = overlap_chars
         self._min_score = min_score
         self._thinking = {"map": map_thinking, "reduce": reduce_thinking}
+        self._key_terms = tuple(key_terms)
+        self._upgrade_retry = timedelta(minutes=upgrade_retry_minutes)
+        self._now = now
+        self._budget = budget
+        # One summary at a time: a budget plan only holds if nothing else spends that budget.
+        self._llm_lock = asyncio.Lock()
+
+    @property
+    def llm(self) -> LLMClient:
+        return self._llm
 
     async def run(self, filing_ids: Sequence[int] | None = None) -> SummarizeReport:
         """Summarise every canonical EXTRACTED filing (or just `filing_ids`), oldest first."""
@@ -138,8 +189,22 @@ class SummarizeService:
                     break
         return report
 
+    async def upgrade(self, filing: Filing, report: SummarizeReport) -> None:
+        """Redo a summary with the primary model only, replacing the old one if that works.
+
+        For summaries a fallback model wrote. Only the primary may answer: falling back again
+        would just spend another model's quota on another fallback summary. If the primary is
+        still unavailable, the old summary stays and the upgrade is re-queued for later.
+        """
+        await self.summarize(filing, report, again=True, upgrade=True)
+
     async def summarize(
-        self, filing: Filing, report: SummarizeReport, *, again: bool = False
+        self,
+        filing: Filing,
+        report: SummarizeReport,
+        *,
+        again: bool = False,
+        upgrade: bool = False,
     ) -> None:
         """Summarise one canonical EXTRACTED filing. `again=True` also re-summarises a
         SUMMARIZED one (after a prompt change, or to replace a fallback model's summary)."""
@@ -156,11 +221,36 @@ class SummarizeService:
         if company is None or transcript is None:
             await self._fail_attempt(filing, "no extracted transcript for this filing", report)
             return
+        async with self._llm_lock:
+            await self._summarize(filing, company, transcript, report, upgrade=upgrade)
+
+    async def _summarize(
+        self,
+        filing: Filing,
+        company: Company,
+        transcript: ExtractedTranscript,
+        report: SummarizeReport,
+        *,
+        upgrade: bool,
+    ) -> None:
+        chain = self._chain(upgrade)
+        [plan] = self._plan(
+            [(filing, company, transcript)], chain, await self._plannable(chain), upgrade=upgrade
+        )
+        if plan.model is None:
+            await self._postpone_for_budget(filing, plan, report)
+            return
         try:
-            summary = await self.build_summary(filing, company, transcript)
+            draft = await self.build_draft(
+                filing, company, transcript, models=chain[chain.index(plan.model) :]
+            )
         except LLMOutputError as exc:
             # The model keeps answering in the wrong shape: retrying the same input won't help.
-            await self._repo.mark_failed(filing.id, str(exc))
+            if filing.status is FilingStatus.SUMMARIZED:
+                # A re-run (--again / upgrade): the old summary stays; don't retry this upgrade.
+                await self._repo.clear_summary_upgrade(filing.id)
+            else:
+                await self._repo.mark_failed(filing.id, str(exc))
             report.failures.append(f"filing {filing.id}: {exc}")
             log.warning("summary_failed", filing_id=filing.id, error=str(exc))
             return
@@ -171,14 +261,22 @@ class SummarizeService:
                 await self._repo.set_status_reason(
                     filing.id, f"{POSTPONED_NOTE}, will retry: {exc}"
                 )
+            if upgrade:  # try again when the primary should be back
+                await self._repo.schedule_summary_upgrade(
+                    filing.id,
+                    due_at=await self._primary_back_at(),
+                    reason=f"upgrade postponed: {exc}",
+                )
             report.api_unavailable = True
             report.failures.append(f"filing {filing.id}: {exc} (not counted; will retry)")
             log.warning("llm_unavailable", filing_id=filing.id, error=str(exc)[:200])
             return
 
+        summary = self.verify(filing, draft, transcript)
         markdown = render_markdown(summary)
-        self._write_files(company, filing, summary, markdown)
+        self._write_files(company, filing, summary, markdown, draft=draft)
         await self._repo.save_summary(summary, markdown)
+        await self._queue_upgrade_if_needed(filing, summary.meta)
         reason = _summarized_reason(filing, summary.meta)
         if filing.status is FilingStatus.EXTRACTED:
             await self._repo.transition(filing.id, FilingStatus.SUMMARIZED, reason=reason)
@@ -186,9 +284,91 @@ class SummarizeService:
             await self._repo.set_status_reason(filing.id, reason)
         report.summarized.append(summary)
 
-    async def build_summary(
-        self, filing: Filing, company: Company, transcript: ExtractedTranscript
+    async def reverify(self, filing: Filing, report: SummarizeReport) -> None:
+        """Re-run the grounding check (no LLM calls): after the verifier or the transcript text
+        changed. It starts from the saved unverified draft (<stem>.draft.json), so re-running
+        it is repeatable and an item dropped by an older, buggier check can come back. Without
+        a draft (summaries older than drafts), the stored summary is checked instead."""
+        summary = await self._repo.get_summary(filing.id)
+        transcript = await self._repo.get_transcript(filing.id)
+        company = await self._repo.get_company(filing.company_id)
+        if summary is None or transcript is None or company is None:
+            report.failures.append(f"filing {filing.id}: no stored summary to re-verify")
+            return
+        draft_path = self._draft_path(company, filing, summary)
+        if draft_path.exists():
+            draft = ConcallSummary.model_validate_json(draft_path.read_text(encoding="utf-8"))
+        else:
+            draft = summary
+            log.warning("reverify_without_draft", filing_id=filing.id, path=str(draft_path))
+        verified = self.verify(filing, draft, transcript)
+        markdown = render_markdown(verified)
+        self._write_files(company, filing, verified, markdown)
+        await self._repo.save_summary(verified, markdown)
+        report.summarized.append(verified)
+
+    async def refresh_sources(self, filing: Filing) -> ConcallSummary | None:
+        """Update a stored summary's `sources` (no LLM): a copy of the transcript turned up on
+        the other exchange (or an audio-only announcement was linked) after it was summarised.
+        Returns the updated summary, or None if nothing changed."""
+        summary = await self._repo.get_summary(filing.id)
+        company = await self._repo.get_company(filing.company_id)
+        if summary is None or company is None:
+            return None
+        source, source_url, sources = await self._sources(filing)
+        if sources == summary.sources:
+            return None
+        updated = summary.model_copy(
+            update={"source": source, "source_url": source_url, "sources": sources}
+        )
+        markdown = render_markdown(updated)
+        self._write_files(company, filing, updated, markdown)
+        await self._repo.save_summary(updated, markdown)
+        log.info("summary_sources_updated", filing_id=filing.id, sources=len(sources))
+        return updated
+
+    def verify(
+        self, filing: Filing, draft: ConcallSummary, transcript: ExtractedTranscript
     ) -> ConcallSummary:
+        """The grounding check (verify.py) applied to a draft; its stats go into meta."""
+        verified, check = verify_summary(
+            draft,
+            transcript_text=transcript.text,
+            turns=transcript.turns,
+            min_score=self._min_score,
+            key_terms=self._key_terms,
+        )
+        _log_verification(filing, check)
+        meta = verified.meta.model_copy(
+            update={
+                "verification": check,
+                "transcript_sha256": hashlib.sha256(transcript.text.encode()).hexdigest(),
+            }
+        )
+        return verified.model_copy(update={"meta": meta})
+
+    async def build_summary(
+        self,
+        filing: Filing,
+        company: Company,
+        transcript: ExtractedTranscript,
+        *,
+        models: Sequence[str] | None = None,
+    ) -> ConcallSummary:
+        """Draft (LLM) + grounding check (code): the verified summary, without saving it."""
+        draft = await self.build_draft(filing, company, transcript, models=models)
+        return self.verify(filing, draft, transcript)
+
+    async def build_draft(
+        self,
+        filing: Filing,
+        company: Company,
+        transcript: ExtractedTranscript,
+        *,
+        models: Sequence[str] | None = None,
+    ) -> ConcallSummary:
+        """Map-reduce with the LLM: the merged summary as the model wrote it, not yet checked.
+        `models`: the chain to ask (default: all of the client's models, primary first)."""
         started = time.monotonic()
         meta = transcript.metadata
         chunks = chunk_turns(
@@ -201,9 +381,15 @@ class SummarizeService:
         candidates: list[dict] = []
         for chunk in chunks:
             prompt = map_prompt(
-                chunk, company=company.name, quarter=meta.quarter_label, total_chunks=len(chunks)
+                chunk,
+                company=company.name,
+                quarter=meta.quarter_label,
+                total_chunks=len(chunks),
+                sector=company.sector,
             )
-            output = await self._structured("map", MAP_SYSTEM, prompt, MapOutput, stats)
+            output = await self._structured(
+                "map", MAP_SYSTEM, prompt, MapOutput, stats, models=models
+            )
             candidates.extend(_candidates(output, chunk))
         log.info("map_done", filing_id=filing.id, chunks=len(chunks), candidates=len(candidates))
 
@@ -214,7 +400,9 @@ class SummarizeService:
             call_date=meta.call_date.isoformat() if meta.call_date else None,
         )
         merged = _with_unique_ids(
-            await self._structured("reduce", REDUCE_SYSTEM, prompt, ReduceOutput, stats)
+            await self._structured(
+                "reduce", REDUCE_SYSTEM, prompt, ReduceOutput, stats, models=models
+            )
         )
 
         source, source_url, sources = await self._sources(filing)
@@ -241,23 +429,21 @@ class SummarizeService:
                 thinking_levels=dict(self._thinking),
                 models_used=stats.models_used(),
                 calls=stats.records,
+                duration_seconds=round(time.monotonic() - started, 1),
             ),
             **{section: getattr(merged, section) for section in SECTIONS},
         )
-        verified, check = verify_summary(
-            draft,
-            transcript_text=transcript.text,
-            turns=transcript.turns,
-            min_score=self._min_score,
-        )
-        _log_verification(filing, check)
-        final_meta = verified.meta.model_copy(
-            update={"verification": check, "duration_seconds": round(time.monotonic() - started, 1)}
-        )
-        return verified.model_copy(update={"meta": final_meta})
+        return draft
 
     async def _structured(
-        self, step: str, system: str, prompt: str, model: type[T], stats: _CallStats
+        self,
+        step: str,
+        system: str,
+        prompt: str,
+        model: type[T],
+        stats: _CallStats,
+        *,
+        models: Sequence[str] | None = None,
     ) -> T:
         """One LLM call returning validated JSON: cache first; on invalid JSON retry once,
         feeding the validation error back; a second failure raises LLMOutputError."""
@@ -282,13 +468,13 @@ class SummarizeService:
                 log.info("llm_cache_hit", step=step)
                 return parsed
 
-        result = await self._call(request, stats)
+        result = await self._call(request, stats, models=models)
         try:
             parsed = model.model_validate_json(result.text)
         except ValidationError as first_error:
             log.warning("llm_invalid_json", step=step, error=_short(first_error))
             retry = replace(request, prompt=request.prompt + _retry_note(first_error))
-            result = await self._call(retry, stats)
+            result = await self._call(retry, stats, models=models)
             try:
                 parsed = model.model_validate_json(result.text)
             except ValidationError as second_error:
@@ -298,30 +484,159 @@ class SummarizeService:
         self._cache.put(result.model or self._llm.model, request, result.text)
         return parsed
 
-    async def _call(self, request: LLMRequest, stats: _CallStats) -> LLMResult:
-        result = await self._llm.generate(request)
+    async def _call(
+        self, request: LLMRequest, stats: _CallStats, *, models: Sequence[str] | None
+    ) -> LLMResult:
+        result = await self._llm.generate(request, models=models)
         stats.calls += 1
         stats.usage = stats.usage + result.usage
         stats.records.append(
             LLMCallRecord(
-                step=request.step, model=result.model or self._llm.model, tokens=result.usage
+                step=request.step,
+                model=result.model or self._llm.model,
+                tokens=result.usage,
+                fallback_reason=result.fallback_reason,
             )
         )
         return result
 
+    async def _primary_back_at(self) -> datetime:
+        """When to try the primary model again: when its quota resets, if Gemini said so
+        (retryDelay) or its daily budget is used up; otherwise after the configured wait (a 503
+        gives no time)."""
+        known = self._llm.available_at(self._llm.model)
+        if known is not None:
+            return known
+        primary = self._llm.model
+        if self._budget is not None and (await self._plannable([primary]))[primary] <= 0:
+            return self._budget.resets_at()
+        return self._now() + self._upgrade_retry
+
+    # ------------------------------------------------------------------ the daily budget
+
+    async def plan(
+        self, filings: Sequence[Filing], *, upgrades: Sequence[Filing] = ()
+    ) -> list[SummaryPlan]:
+        """Which model each filing would run on with today's remaining budget, in queue order
+        (each planned summary uses up its estimate): new summaries first, then upgrades
+        (primary only) with what they leave, as the worker does. No API call."""
+        chain = self._chain(upgrade=False)
+        plannable = await self._plannable(chain)
+        new = self._plan(await self._load(filings), chain, plannable)
+        redo = self._plan(
+            await self._load(upgrades), self._chain(upgrade=True), plannable, upgrade=True
+        )
+        return new + redo
+
+    async def _load(
+        self, filings: Sequence[Filing]
+    ) -> list[tuple[Filing, Company, ExtractedTranscript]]:
+        loaded = []
+        for filing in filings:
+            company = await self._repo.get_company(filing.company_id)
+            transcript = await self._repo.get_transcript(filing.id)
+            if company is not None and transcript is not None:
+                loaded.append((filing, company, transcript))
+        return loaded
+
+    async def budget_status(self) -> list[LLMBudgetStatus]:
+        """Today's budget per model of the chain; the hook for GET /api/health (Phase 5)."""
+        if self._budget is None:
+            return []
+        return await self._budget.status(self._llm.models)
+
+    def _plan(
+        self,
+        items: Sequence[tuple[Filing, Company, ExtractedTranscript]],
+        chain: list[str],
+        plannable: dict[str, int],
+        *,
+        upgrade: bool = False,
+    ) -> list[SummaryPlan]:
+        plans = []
+        for filing, company, transcript in items:
+            chunks = len(
+                chunk_turns(
+                    transcript.turns,
+                    budget_tokens=self._chunk_tokens,
+                    overlap_chars=self._overlap_chars,
+                )
+            )
+            calls = estimate_calls(chunks)
+            model = choose_model(calls, chain, plannable)
+            if model is not None:
+                plannable[model] -= calls  # the next filing in the queue gets what's left
+            plans.append(
+                SummaryPlan(
+                    filing_id=filing.id,
+                    company=company.name,
+                    quarter=transcript.metadata.quarter_label,
+                    chunks=chunks,
+                    calls=calls,
+                    model=model,
+                    upgrade=upgrade,
+                    resumes_at=None if model or self._budget is None else self._budget.resets_at(),
+                )
+            )
+        return plans
+
+    def _chain(self, upgrade: bool) -> list[str]:
+        """The models a summary may use: all of them, or for an upgrade the primary only."""
+        return [self._llm.model] if upgrade else list(self._llm.models)
+
+    async def _plannable(self, chain: Sequence[str]) -> dict[str, int]:
+        if self._budget is None:
+            return dict.fromkeys(chain, _UNLIMITED)
+        return await self._budget.plannable(chain)
+
+    async def _postpone_for_budget(
+        self, filing: Filing, plan: SummaryPlan, report: SummarizeReport
+    ) -> None:
+        """Not enough budget on any model for this summary today: wait for the reset."""
+        assert self._budget is not None  # without a budget every plan fits
+        resumes_at = self._budget.resets_at()
+        reason = f"{BUDGET_NOTE}, resumes after {format_ist(resumes_at)}"
+        if plan.upgrade:
+            await self._repo.schedule_summary_upgrade(
+                filing.id, due_at=resumes_at, reason=f"upgrade {reason}"
+            )
+        elif filing.status is FilingStatus.EXTRACTED and filing.status_reason != reason:
+            await self._repo.set_status_reason(filing.id, reason)
+        report.postponed[filing.id] = resumes_at
+        log.info(
+            "summary_postponed_budget",
+            filing_id=filing.id,
+            calls=plan.calls,
+            resumes_at=resumes_at.isoformat(),
+        )
+
+    async def _queue_upgrade_if_needed(self, filing: Filing, meta: SummaryMeta) -> None:
+        """A summary (partly) by a fallback model is queued to be redone with the primary;
+        one written by the primary alone ends any queued upgrade."""
+        fallbacks = [name for name in meta.models_used if name != meta.model]
+        if not fallbacks:
+            await self._repo.clear_summary_upgrade(filing.id)
+            return
+        why = next((c.fallback_reason for c in meta.calls if c.fallback_reason), "")
+        if not why and meta.model not in meta.models_used:
+            why = f"{meta.model} had no daily budget left"
+        due_at = await self._primary_back_at()
+        await self._repo.schedule_summary_upgrade(
+            filing.id,
+            due_at=due_at,
+            reason=f"written by {', '.join(fallbacks)}" + (f" ({why})" if why else ""),
+        )
+        log.info("summary_upgrade_queued", filing_id=filing.id, due_at=due_at.isoformat())
+
     async def _sources(self, filing: Filing) -> tuple[str, str | None, list[SummarySource]]:
         """Top-level source + URL (the assignment's fields) and every place it was published."""
-        notes = {
-            FilingStatus.DUPLICATE: "duplicate",
-            FilingStatus.SUPERSEDED: "superseded older upload",
-        }
         sources = [
             SummarySource(
                 kind="exchange_filing",
                 exchange=s.exchange,
                 url=s.attachment_url,
                 filing_id=s.filing_id,
-                note="" if s.is_canonical else notes.get(s.status, s.status.lower()),
+                note="" if s.is_canonical else _source_note(s),
             )
             for s in await self._repo.get_sources(filing.id)
         ]
@@ -339,20 +654,39 @@ class SummarizeService:
             return label, document.source_url, sources
         return filing.exchange.value, filing.attachment_url, sources
 
-    def _write_files(
-        self, company: Company, filing: Filing, summary: ConcallSummary, markdown: str
-    ) -> None:
+    def _summary_stem(self, company: Company, filing: Filing, summary: ConcallSummary) -> Path:
+        """data/summaries/<company>/<FYxx-Qn> (without an extension)."""
         folder = self._summaries_dir / (
             company.nse_symbol or company.bse_scrip_code or company.isin
         )
-        stem = _file_stem(summary) or f"filing-{filing.id}"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{stem}.json").write_text(
-            json.dumps(summary.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        (folder / f"{stem}.md").write_text(markdown, encoding="utf-8")
-        log.info("summary_written", filing_id=filing.id, path=str(folder / stem))
+        return folder / (_file_stem(summary) or f"filing-{filing.id}")
+
+    def _draft_path(self, company: Company, filing: Filing, summary: ConcallSummary) -> Path:
+        stem = self._summary_stem(company, filing, summary)
+        return stem.with_name(f"{stem.name}.draft.json")
+
+    def _write_files(
+        self,
+        company: Company,
+        filing: Filing,
+        summary: ConcallSummary,
+        markdown: str,
+        *,
+        draft: ConcallSummary | None = None,
+    ) -> None:
+        """<stem>.json + <stem>.md, and the unverified <stem>.draft.json for --reverify."""
+        stem = self._summary_stem(company, filing, summary)
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        files = {stem.with_name(f"{stem.name}.json"): summary}
+        if draft is not None:
+            files[self._draft_path(company, filing, summary)] = draft
+        for path, content in files.items():
+            path.write_text(
+                json.dumps(content.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        stem.with_name(f"{stem.name}.md").write_text(markdown, encoding="utf-8")
+        log.info("summary_written", filing_id=filing.id, path=str(stem))
 
     async def _fail_attempt(self, filing: Filing, message: str, report: SummarizeReport) -> None:
         updated = await self._repo.record_failure(
@@ -401,6 +735,16 @@ def _with_unique_ids(output: ReduceOutput) -> ReduceOutput:
     return output.model_copy(update=updates)
 
 
+def _source_note(source: FilingSource) -> str:
+    """Why a non-canonical filing is listed as a source of the summary."""
+    if source.classification is Classification.AUDIO_ONLY:
+        return "audio recording of the call"
+    return {
+        FilingStatus.DUPLICATE: "duplicate",
+        FilingStatus.SUPERSEDED: "superseded older upload",
+    }.get(source.status, source.status.lower())
+
+
 def _summarized_reason(filing: Filing, meta: SummaryMeta) -> str | None:
     """status_reason for a new summary, or None to keep the current note.
 
@@ -412,7 +756,7 @@ def _summarized_reason(filing: Filing, meta: SummaryMeta) -> str | None:
     if fallbacks:
         names = ", ".join(fallbacks)
         return f"{_SUMMARISED_NOTE} with fallback model {names} ({meta.model} was unavailable)"
-    if (filing.status_reason or "").startswith((POSTPONED_NOTE, _SUMMARISED_NOTE)):
+    if (filing.status_reason or "").startswith((POSTPONED_NOTE, BUDGET_NOTE, _SUMMARISED_NOTE)):
         return f"{_SUMMARISED_NOTE} by {meta.model}"
     return None
 
@@ -455,14 +799,31 @@ def _log_verification(filing: Filing, check: VerificationStats) -> None:
 
 
 def build_summarize_service(
-    settings: Settings, repo: Repository, *, llm: LLMClient | None = None
+    settings: Settings,
+    repo: Repository,
+    *,
+    llm: LLMClient | None = None,
+    require_key: bool = True,
 ) -> SummarizeService:
-    """The real service (Gemini). Raises MissingApiKeyError if no key is configured."""
-    if llm is None:
-        if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value():
+    """The real service (Gemini). Without GEMINI_API_KEY: raises MissingApiKeyError, or with
+    require_key=False uses NoKeyLLMClient (summaries wait; re-verifying and --plan need no key).
+    The daily request budget (CallBudget, counted in the DB) is shared by the Gemini client,
+    which counts and caps requests, and the service, which plans summaries with it."""
+    budget = CallBudget(
+        repo,
+        daily_limit=settings.gemini_daily_limit,
+        limits=settings.gemini_daily_limits,
+        reserve=settings.gemini_budget_reserve,
+    )
+    has_key = settings.gemini_api_key is not None and settings.gemini_api_key.get_secret_value()
+    if llm is None and not has_key:
+        if require_key:
             raise MissingApiKeyError(
                 "GEMINI_API_KEY is not set. Add it to .env (see .env.example) to summarise."
             )
+        llm = NoKeyLLMClient(settings.gemini_model, settings.fallback_models)
+    if llm is None:
+        assert settings.gemini_api_key is not None
         llm = GeminiClient(
             api_key=settings.gemini_api_key.get_secret_value(),
             model=settings.gemini_model,
@@ -470,6 +831,7 @@ def build_summarize_service(
             max_attempts=settings.gemini_max_attempts,
             timeout_seconds=settings.gemini_timeout_seconds,
             fallback_models=settings.fallback_models,
+            budget=budget,
         )
     return SummarizeService(
         repo,
@@ -487,4 +849,7 @@ def build_summarize_service(
         min_score=settings.grounding_min_score,
         map_thinking=settings.gemini_map_thinking_level,
         reduce_thinking=settings.gemini_reduce_thinking_level,
+        key_terms=settings.grounding_key_terms,
+        upgrade_retry_minutes=settings.summary_upgrade_retry_minutes,
+        budget=budget,
     )

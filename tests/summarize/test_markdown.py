@@ -78,3 +78,18 @@ def test_footer_counts_answers_served_from_the_cache() -> None:
 def test_metric_values_show_their_unit_once(value: str, unit: str, shown: str) -> None:
     metric = KeyMetric(id="km1", metric="X", value=value, unit=unit, evidence=[])
     assert shown in render_markdown(make_summary(key_metrics=[metric]))
+
+
+def test_flagged_items_carry_a_marker_and_the_reason() -> None:
+    summary = make_summary()
+    point = summary.risks[0].model_copy(update={"flags": ["term(s) NIM not in its evidence"]})
+    metric = summary.key_metrics[0].model_copy(update={"flags": ["metric name 'X' not backed"]})
+    rendered = render_markdown(
+        summary.model_copy(update={"risks": [point], "key_metrics": [metric]})
+    )
+    assert (
+        "- Export slowdown could weigh on volumes. ⚠ *(check: term(s) NIM not in its evidence)*"
+        in rendered
+    )
+    assert "| Revenue ⚠ | ₹1,234 crore |" in rendered  # marker in the table...
+    assert "- **Revenue** ⚠ *(check: metric name 'X' not backed)*" in rendered  # ...reason below

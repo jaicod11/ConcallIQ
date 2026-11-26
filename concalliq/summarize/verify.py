@@ -11,15 +11,24 @@ For every item in every section:
      written for 18.8%).
      Quotes shorter than 3 words prove nothing -> dropped. An item without evidence -> dropped.
      A quote found in a different speaker's turn than claimed -> flagged.
-  2. every number in the item (a key metric's value, or the item's text) must appear in its
-     evidence quotes. Found only elsewhere in the transcript -> flagged. Nowhere -> dropped.
-     "1,234" = "1234", "12.50%" = "12.5", "₹1,234 crore", "40 bps", "1.2 lakh" all compare by
-     their numeric value.
+  2. every number in the item's own words (text, question and answer, segment and notes, a key
+     metric's name, value and context) must appear in that item's evidence quotes, else the
+     item is dropped: a number from elsewhere in the call is a number attached to the wrong
+     thing. "1,234" = "1234", "12.50%" = "12.5", "₹1,234 crore", "40 bps", "1.2 lakh" all
+     compare by their numeric value.
+  3. key terms (KEY_TERMS in config, e.g. NIM, CASA, margin, guidance) used in the item's own
+     words must be used by its quotes too, else flagged: a paraphrase may only restate its
+     quotes, not add terms (or causes) they don't contain.
+  4. a key metric's (or segment's) name must be backed by its quotes (every content word, or a
+     synonym from the key terms), else flagged: "September'26 annual growth is about 11.2%"
+     does not say *what* grew.
+Flags are written onto the kept item (`flags`) and shown with a marker in the Markdown.
 TL;DR lines: each must cite (`based_on`) at least one kept item, and its numbers must appear in
 those items. Otherwise it is dropped; citing some dropped items too -> flagged.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
@@ -51,6 +60,17 @@ _EDGE = 20  # characters added on each side of a fuzzy match before comparing it
 _SHORT_YEAR = re.compile(
     r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*)\s*['’]\s*(\d{2})\b"
 )
+_WORD = re.compile(r"[a-z0-9&]+")
+# Words that say nothing about *which* metric it is: a label like "Deposit growth YoY" is
+# backed by a quote that says "deposits". Not checked in metric names.
+_GENERIC_LABEL_WORDS = frozenset(
+    # A word list reads better as text than as 60 quoted strings.
+    """a an and as at by for from in of on or per the to vs with
+    growth grew rate ratio share level total overall value number amount change increase
+    decrease decline year years yoy qoq quarter quarterly annual annualised annualized
+    sequential sequentially percent percentage basis points bps period current reported
+    q1 q2 q3 q4 h1 h2 fy""".split()  # noqa: SIM905
+)
 
 
 @dataclass
@@ -60,16 +80,47 @@ class _Source:
     text: str
     numbers: set[Decimal]
     turns: list[tuple[str, str]] = field(default_factory=list)  # (speaker, normalised text)
+    terms: list["_Term"] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Term:
+    """A key term and its synonyms ("NIM|net interest margin"), as patterns."""
+
+    name: str  # the first synonym, used in messages
+    patterns: tuple[re.Pattern[str], ...]
+
+    @classmethod
+    def parse(cls, spec: str) -> "_Term":
+        synonyms = [s.strip() for s in spec.split("|") if s.strip()]
+        # At a word start, optional plural "s", then not followed by another letter:
+        # "margin" matches "margins" but not "marginal".
+        return cls(
+            name=synonyms[0],
+            patterns=tuple(
+                re.compile(rf"(?<![a-z0-9]){re.escape(s.lower())}s?(?![a-z0-9])") for s in synonyms
+            ),
+        )
+
+    def used_in(self, text: str) -> bool:
+        return any(p.search(text) for p in self.patterns)
 
 
 def verify_summary(
-    summary: ConcallSummary, *, transcript_text: str, turns: list[Turn], min_score: int = 92
+    summary: ConcallSummary,
+    *,
+    transcript_text: str,
+    turns: list[Turn],
+    min_score: int = 92,
+    key_terms: Sequence[str] = (),
 ) -> tuple[ConcallSummary, VerificationStats]:
-    """Return the summary with unsupported items removed, and what was kept/dropped/flagged."""
+    """Return the summary with unsupported items removed (and flags on kept items that are only
+    partly backed), plus what was kept/dropped/flagged."""
     source = _Source(
         text=normalise_for_matching(transcript_text),
         numbers=numbers_in(transcript_text),
         turns=[(t.speaker, normalise_for_matching(t.text)) for t in turns],
+        terms=[_Term.parse(spec) for spec in key_terms if spec.strip()],
     )
     stats = VerificationStats()
     kept_by_id: dict[str, str] = {}  # id -> all text of the kept item (for TL;DR checks)
@@ -89,7 +140,7 @@ def verify_summary(
                 stats.flagged_items.append(
                     VerificationIssue(section=section, item=label, reason=flag)
                 )
-            kept_items.append(item)
+            kept_items.append(item.model_copy(update={"flags": flags}))
             if item.id:
                 kept_by_id[item.id] = _all_text(item)
         verified[section] = kept_items
@@ -110,12 +161,14 @@ def verify_summary(
                 VerificationIssue(section="tldr", item=line.text, reason=reason)
             )
             continue
+        flags = []
         if len(cited) < len(line.based_on):
-            reason = "cites some items that were dropped"
+            flags.append("cites some items that were dropped")
+        for flag in flags:
             stats.flagged_items.append(
-                VerificationIssue(section="tldr", item=line.text, reason=reason)
+                VerificationIssue(section="tldr", item=line.text, reason=flag)
             )
-        kept_tldr.append(line)
+        kept_tldr.append(line.model_copy(update={"flags": flags}))
 
     stats.kept = sum(len(items) for items in verified.values()) + len(kept_tldr)
     stats.dropped = len(stats.dropped_items)
@@ -134,15 +187,58 @@ def _check_item(item: Item, source: _Source, min_score: int) -> tuple[str | None
             return problem, []
         flags.extend(quote_flags)
 
-    evidence_numbers = numbers_in(" ".join(e.quote for e in item.evidence))
-    claimed = numbers_in(_claim_text(item))
-    not_in_evidence = claimed - evidence_numbers
-    nowhere = not_in_evidence - source.numbers
-    if nowhere:
-        return f"number(s) {_fmt(nowhere)} not found anywhere in the transcript", []
+    evidence_text = " ".join(e.quote for e in item.evidence)
+    claim = _claim_text(item)
+    not_in_evidence = numbers_in(claim) - numbers_in(evidence_text)
     if not_in_evidence:
-        flags.append(f"number(s) {_fmt(not_in_evidence)} found in the transcript, not in its quote")
+        nowhere = not_in_evidence - source.numbers
+        where = "nor anywhere in the transcript" if nowhere else "(only elsewhere in the call)"
+        return f"number(s) {_fmt(not_in_evidence)} not in its evidence quotes {where}", []
+
+    evidence_lower = normalise_for_matching(evidence_text)
+    claim_lower = normalise_for_matching(claim)
+    missing_terms = [
+        term.name
+        for term in source.terms
+        if term.used_in(claim_lower) and not term.used_in(evidence_lower)
+    ]
+    if missing_terms:
+        flags.append(f"term(s) {', '.join(missing_terms)} not in its evidence")
+    label_kind, label = _label_of(item)
+    if label:
+        unbacked = _unbacked_label_words(label, evidence_lower, source.terms)
+        if unbacked:
+            flags.append(
+                f"{label_kind} name {label!r} not backed by its evidence ({', '.join(unbacked)})"
+            )
     return None, flags
+
+
+def _label_of(item: Item) -> tuple[str, str]:
+    """What the item says it is about (a metric or segment name), which its quotes must name."""
+    if isinstance(item, KeyMetric):
+        return "metric", item.metric
+    if isinstance(item, SegmentNote):
+        return "segment", item.segment
+    return "", ""
+
+
+def _unbacked_label_words(label: str, evidence: str, terms: list[_Term]) -> list[str]:
+    """Words of a metric's / segment's name its evidence doesn't contain. Key terms are left to
+    the key-term check (so "TCV" is flagged once, and "Gross NPA" is backed by "GNPA");
+    generic words like "growth" or "YoY" are ignored."""
+    label = normalise_for_matching(label)
+    for term in terms:
+        for pattern in term.patterns:
+            label = pattern.sub(" ", label)
+    evidence_words = set(_WORD.findall(evidence))
+    unbacked = []
+    for word in _WORD.findall(label):
+        if word in _GENERIC_LABEL_WORDS or word.isdigit():
+            continue
+        if not evidence_words & {word, f"{word}s", f"{word}es", word.removesuffix("s")}:
+            unbacked.append(word)  # (singular and plural count as the same word)
+    return unbacked
 
 
 def _check_quote(
@@ -198,22 +294,31 @@ def numbers_in(text: str) -> set[Decimal]:
     """
     text = _SHORT_YEAR.sub(r"\1 20\2", text)
     values = set()
-    for match in _NUMBER.findall(text):
+    for match in _NUMBER.finditer(text):
+        if _is_label_suffix(text[match.end() : match.end() + 2]):
+            continue  # "5G", "4G", "2W": a name, not a quantity
         try:
-            values.add(Decimal(match.replace(",", "")).normalize())
+            values.add(Decimal(match.group().replace(",", "")).normalize())
         except InvalidOperation:
             continue
     return values
 
 
+def _is_label_suffix(after: str) -> bool:
+    """A single capital letter right after the digits, ending the word ("5G users"); "100MW"
+    and "1.5x" are still quantities."""
+    return bool(after) and after[0].isupper() and not after[1:2].isalpha()
+
+
 def _claim_text(item: Item) -> str:
-    """The parts of an item that make factual claims (not the evidence itself)."""
-    if hasattr(item, "value"):
-        return f"{item.value} {item.context}"
-    if hasattr(item, "question"):
-        return item.answer
-    if hasattr(item, "segment"):
-        return item.notes
+    """Everything an item says in its own words (not its evidence quotes, nor the period,
+    which is a label like "Q2 FY27")."""
+    if isinstance(item, KeyMetric):
+        return f"{item.metric} {item.value} {item.context}"
+    if isinstance(item, NotableQA):
+        return f"{item.question} {item.answer}"
+    if isinstance(item, SegmentNote):
+        return f"{item.segment} {item.notes}"
     return item.text
 
 

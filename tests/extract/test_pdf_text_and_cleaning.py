@@ -164,6 +164,8 @@ def test_continuation_across_page_break(previous: str, following: str, expected:
         (" Strong growth", "• Strong growth"),  # private-use bullet
         ("Revenue of ₹73,188 crore © 2026", "Revenue of ₹73,188 crore © 2026"),  # kept as is
         ("multiple   spaces\tand tabs", "multiple spaces and tabs"),
+        ("EPS for the quarter stood at `19.32, up", "EPS for the quarter stood at ₹19.32, up"),
+        ("a `code` span stays", "a `code` span stays"),  # only before a digit (Infosys font)
     ],
 )
 def test_normalise_text(raw: str, clean: str) -> None:

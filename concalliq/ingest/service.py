@@ -12,6 +12,9 @@ For each company:
        d. otherwise store the document and move the filing to DOWNLOADED.
      A failure leaves the status as it is and counts an attempt, so the next run retries.
 Oldest first matters: the earliest filing becomes the canonical one and later copies point to it.
+
+The pipeline (concalliq/pipeline) uses the two halves separately: `discover()` on every poll,
+and `process()` for one filing at a time in its worker pool. `run()` does both, in order.
 """
 
 from collections.abc import AsyncIterator, Sequence
@@ -47,6 +50,11 @@ class IngestReport:
     duplicates: list[Filing] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
 
+    @property
+    def seen(self) -> int:
+        """Announcements fetched from the exchanges (new and already known)."""
+        return len(self.new_filings) + self.already_known
+
 
 class IngestService:
     def __init__(
@@ -70,7 +78,7 @@ class IngestService:
         """Ingest announcements between two IST dates (inclusive) for the given saved companies."""
         report = IngestReport()
         for company in companies:
-            await self._discover(company, start, end, report)
+            await self.discover(company, start, end, report)
             await self._process_pending(company, report)
         log.info(
             "ingest_finished",
@@ -82,9 +90,11 @@ class IngestService:
         )
         return report
 
-    async def _discover(
+    async def discover(
         self, company: Company, start: date, end: date, report: IngestReport
     ) -> None:
+        """Fetch, classify and store the company's announcements between two IST dates; new
+        ones are added to `report.new_filings`. Nothing is downloaded here."""
         for client in self._clients.values():
             try:
                 announcements = await client.fetch_announcements(start, end, company)
@@ -124,6 +134,14 @@ class IngestService:
         )
         for filing in pending:
             await self._process(filing, company, report)
+
+    async def process(self, filing: Filing, report: IngestReport) -> None:
+        """The download step for one DISCOVERED filing (dedup first, then download)."""
+        company = await self._repo.get_company(filing.company_id)
+        if company is None:
+            report.failures.append(f"filing {filing.id}: unknown company {filing.company_id}")
+            return
+        await self._process(filing, company, report)
 
     async def _process(self, filing: Filing, company: Company, report: IngestReport) -> None:
         # a. Metadata dedup first: it needs no download, which is kinder to the exchanges.

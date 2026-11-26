@@ -42,10 +42,16 @@ uv run pytest --cov --cov-report=term-missing
 uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
-uv run python -m concalliq ingest --days 60 [--company INFY] [--all]   # temporary: ingest once
-uv run python -m concalliq extract <filing_id|path.pdf> [--pending]    # temporary: extract
-uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary: summarise (--again redoes SUMMARIZED)
+uv run python -m concalliq watch                                  # the service (Ctrl-C stops cleanly)
+uv run python -m concalliq backfill --company INFY --quarters 4 | --all --days 120
+uv run python -m concalliq extract <filing_id|path.pdf> [--pending] [--again]   # temporary
+uv run python -m concalliq summarize <ids...> | --pending [--again] [--reverify]  # temporary
 ```
+**Never call the real Gemini API during development or tests**, only when the user explicitly
+asks for the real run: we are on the free tier for good (Finosauras provides no key), 20
+requests/day/model, failed ones count. For smoke tests use `GEMINI_API_KEY=` (blank) and a copy
+of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summarize --pending
+--plan` shows what a real run would do (calls, model, budget left) without calling the API.
 
 ## Design decisions already agreed with the user (don't re-litigate)
 
@@ -60,8 +66,9 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
   TRANSCRIPT starts as `DISCOVERED`; AUDIO_ONLY is stored as status `AUDIO_ONLY`; NOT_RELEVANT as `SKIPPED`.
 - **Statuses that point elsewhere:** `SKIPPED` = not a transcript / irrelevant (with
   `status_reason` when the extract stage decided it). `DUPLICATE` = same document as
-  `canonical_id`. `SUPERSEDED` = an older upload replaced by a newer one on the same exchange;
-  `canonical_id` = the newer filing. Both always point at the canonical filing (never a chain;
+  `canonical_id`. `SUPERSEDED` = an earlier announcement of the same call replaced by
+  `canonical_id`: an older upload on the same exchange, or an AUDIO_ONLY announcement once the
+  call's transcript is extracted (the only edge out of AUDIO_ONLY; dedup rule (e)). Both always point at the canonical filing (never a chain;
   `mark_duplicate` follows a pointer, `mark_superseded` re-points the old filing's copies), with
   the evidence in `status_reason`. Set them only via `Repository.mark_duplicate()` /
   `mark_superseded()`. `Repository.get_sources()` returns the canonical filing plus everything
@@ -75,6 +82,9 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
      different exchange -> DUPLICATE of the canonical; same exchange (different hash) -> the
      NEWER upload supersedes the older (older = SUPERSEDED, newer = canonical, gets summarised);
      different quarter -> both kept.
+  4. pipeline, after extraction (rule (e)): an AUDIO_ONLY announcement of the same company made
+     between the call date and the transcript (at most `AUDIO_LINK_WINDOW_DAYS` before it) is
+     that call's recording -> SUPERSEDED by the transcript, listed as a summary source.
   Only downloaded-or-later transcripts can be canonical at ingest, so a copy whose download keeps
   failing never swallows the other exchange's copy.
 - **Lost canonicals hand over to a copy.** Whenever a canonical filing ends SKIPPED or FAILED (any
@@ -92,13 +102,18 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
   Both Maruti and L&T link to HTML pages (verified live 2026-11-26).
 - **Sessions:** each `Turn` has `session` (earnings_call / media_call / unknown) from the call title
   lines inside the PDF (Infosys and ICICI Bank file a media call and an earnings call together).
-  Summaries treat the earnings call as the main content; media-call Q&A is attributed to the
-  journalist and outlet.
+  Summaries treat the earnings call as the main content for commentary and Q&A, but **guidance
+  and key metrics count from either session** (Infosys stated its old guidance only in the
+  media call); media-call Q&A is attributed to the journalist and outlet.
+- **Speaker headings:** besides "Name:" labels, "<Name>'s opening/closing remarks:" headings
+  (ICICI Bank) start a turn; the short name is resolved from the participants list, other
+  labels ("Anindya Banerjee:") or a mention in the text ("over to Mr. Sandeep Bakhshi").
 - **Logging:** structlog over stdlib logging (`concalliq/logging.py`), console or JSON lines
   (`LOG_FORMAT`). Log events as `log.info("event_name", key=value)`.
 - **CLI:** Typer, in `concalliq/__main__.py`.
 - **DB:** SQLite file in `DATA_DIR`, async SQLAlchemy + aiosqlite, `create_all` at startup (no
-  Alembic). On schema changes during development, delete `data/concalliq.db`.
+  Alembic). New tables are created automatically; a changed column means deleting
+  `data/concalliq.db` during development, so prefer a new table (as `summary_upgrades` did).
 - **Time:** every timestamp is *stored* tz-aware UTC. Pydantic models use `UtcTimestamp` (rejects
   naive, converts e.g. IST → UTC on construction); the DB column type `UTCDateTime` stores/returns
   UTC. But anything **date-based for business logic** (call date, fiscal quarter/year, the dedup
@@ -118,14 +133,32 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
   FAILED immediately with "brew install tesseract". Not a transcript (cover letter, presentation,
   no turns) -> SKIPPED with reason. Canonical transcripts are written to
   `data/text/<company>/FYxx-Qn.txt`; results (incl. turns, warnings) are stored in `transcripts`.
+  `ExtractService.reextract()` (`extract <id> --again`) redoes an EXTRACTED/SUMMARIZED filing's
+  text after an extraction fix, without touching status or dedup. textnorm maps a backtick
+  before a digit to ₹ (Infosys's "Rupee Foradian" font).
 - **Summarize stage** (`concalliq/summarize/`): map-reduce even though the context window is big
   (the assignment tests it; per-chunk extraction gives quote-level evidence). Chunks follow speaker
-  turns (Q&A kept together, sessions never mixed, previous turn's end as read-only context).
-  Map: candidates with verbatim evidence + speaker; reduce: merge, 5-8 Q&A, TL;DR only from merged
-  items (`based_on` ids), tone. **Grounding is checked in code** (`verify.py`), against the same
-  cleaned text as data/text/ and normalised with `textnorm.py`: quote not found -> drop; a fuzzy match never forgives a number (number in the quote not in the matched passage -> drop); numbers
-  must appear in the item's quotes (else flag) or the transcript (else drop); TL;DR must cite kept
-  items. Never let the LLM judge its own grounding. Only canonical EXTRACTED filings are summarised.
+  turns (Q&A kept together, sessions never mixed, previous turn's end as read-only context);
+  `SUMMARY_CHUNK_TOKENS` default 16k, so a typical transcript is one map call per session.
+  Map (prompt v3): candidates with 1-3 verbatim quotes + speaker; the paraphrase may only restate
+  its quotes; a metric's quotes must name it in the speaker's own term; the company's sector
+  checklist (`SECTOR_CHECKLISTS` in prompts.py, matched on watchlist `sector`) lists metrics to
+  extract ONLY if stated. Reduce: merge, 5-8 Q&A, TL;DR only from merged items (`based_on` ids),
+  tone. **Grounding is checked in code** (`verify.py`), against the same cleaned text as
+  data/text/ and normalised with `textnorm.py`:
+  - quote not found -> drop; a fuzzy match never forgives a number -> drop;
+  - every number in an item's own words (text, question+answer, segment+notes, metric name,
+    value, context; not the period) must be in that item's quotes -> else **drop**;
+  - a key term (`GROUNDING_KEY_TERMS`, synonyms with "|") used in the paraphrase but not in its
+    quotes -> **flag**; a metric/segment name whose content words its quotes don't contain ->
+    flag (key-term words are left to the term check); speaker mismatch / fuzzy match -> flag;
+  - TL;DR must cite kept items, its numbers in them.
+  Flags are written onto the item (`flags`), shown with ⚠ + reason in the Markdown. Number
+  parsing: "Rs.60,900" is 60900; "September'26" counts as 2026; "5G" is a name, not 5. Never let
+  the LLM judge its own grounding. Only canonical EXTRACTED filings are summarised.
+  The unverified draft is saved as `FYxx-Qn.draft.json`; `summarize --reverify` re-runs the check
+  from it (no LLM, repeatable). `--again` re-summarises SUMMARIZED filings; invalid JSON on a
+  re-run keeps the old summary. `refresh_sources()` adds a late copy to a summary's sources.
 - **LLM rules:** temperature 0, JSON-schema structured output validated with pydantic, one retry
   with the validation error, then FAILED. Thinking level per step (`GEMINI_MAP_THINKING_LEVEL`=low,
   `GEMINI_REDUCE_THINKING_LEVEL`=medium). Client-side RPM limiter + backoff honouring Gemini's
@@ -136,10 +169,38 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
   (`tests/summarize/gemini_stub.py`).
 - **Model fallback chain** (`GEMINI_FALLBACK_MODELS`, default `gemini-3.6-flash,gemini-3.5-flash-lite`,
   checked on the key 2026-11-26; not 3.7-flash, whose requests count against 3.8-flash's quota):
-  per call, a model still overloaded (503/5xx/connection error) after its retries hands the call
-  to the next model. **429 never falls back** (just backs off); a 429 whose retryDelay exceeds
-  90 s (free tier: 20 requests/day/model, "retry in ~18 h") isn't retried, it postpones at once.
-  Every request counts against the free-tier daily quota, including failed 503s.
+  per call, the next model takes over when a model is still overloaded (503/5xx/connection
+  error) after its retries, **or** answers a 429 whose retryDelay exceeds ~90 s (free tier: 20
+  requests/day/model, "retry in ~18 h"): that model is out for the day, remembered as
+  unavailable until the reset and skipped without a request. A **short 429 never falls back**
+  (just backs off). Every request counts against the free-tier daily quota, including failed 503s.
+  **Upgrades:** a summary written (partly) by a fallback is queued in `summary_upgrades`
+  (Repository `schedule_summary_upgrade`), due when the primary's quota resets (or
+  `SUMMARY_UPGRADE_RETRY_MINUTES` after a 503); `SummarizeService.upgrade()` redoes it with the
+  primary **only** (`allow_fallback=False`) and replaces it, or re-queues it. At `watch` startup,
+  summaries whose `model` isn't the configured primary are queued too.
+- **Daily request budget** (`summarize/budget.py` `CallBudget`, table `llm_usage`): every
+  request sent to a model (ok or failed, retries included) is counted per model and *quota day*
+  (US Pacific date, `timeutils.quota_day`; resets at midnight PT = 13:30 IST winter / 12:30
+  summer, `next_quota_reset`). Cap `GEMINI_DAILY_LIMIT` (20) per model, overrides in
+  `GEMINI_DAILY_LIMITS`; a long-delay 429 marks the model `exhausted` for the quota day (beats
+  our count, survives restarts). GeminiClient checks the cap before every attempt and skips a
+  model at its cap without a request. Before a summary starts, the service estimates its calls
+  (`chunks + 1`) and takes the first model of the chain whose `limit - used - reserve`
+  (`GEMINI_BUDGET_RESERVE`, 2) fits (`choose_model`); none -> stays EXTRACTED, status_reason
+  "postponed: daily LLM budget exhausted, resumes after <HH:MM IST on DD Mon YYYY>", and the
+  worker skips it (in memory) until the reset. Upgrades use the primary only and wait for the
+  reset the same way; new summaries always go before upgrades. Summaries run one at a time
+  (`SummarizeService._llm_lock`) so a plan stays valid. `plan()` / `summarize --plan` simulate
+  the queue (new first, then upgrades) without any API call. LLM clients take an explicit chain
+  `generate(request, models=[...])` (an upgrade passes `[primary]`).
+- **Health hook (Phase 5):** `Pipeline.llm_budget()` -> `SummarizeService.budget_status()` ->
+  `list[LLMBudgetStatus]` (model, quota_day, limit, reserve, used, failed, remaining, plannable,
+  resets_at) for GET /api/health.
+- **README still to write (later):** free-tier limits (20/day/model, reset time), expected calls
+  per transcript (chunks + 1 at 16k tokens: ~2 for one session, ~3 for media + earnings call;
+  15 for the six current transcripts), and how a reviewer runs it with their own key
+  (GEMINI_API_KEY, raise GEMINI_DAILY_LIMIT for a paid key).
   The model that answered is recorded per call (`meta.calls`), in `meta.models_used` and in
   the Markdown footer. The cache is read under the primary model only and written under the
   model that answered, so fallback answers are never replayed once the primary is back. Quota
@@ -152,6 +213,24 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
 - **Shared, non-stage modules** any stage may import: `models.py`, `storage/`, `dedup.py`,
   `timeutils.py`, `textnorm.py` (unicode clean-up used by extract *and* by summary grounding),
   `net/` (polite HTTP + PDF download), `config.py`, `logging.py`.
+- **Pipeline** (`concalliq/pipeline/`, Phase 4): the orchestrator, not a stage: it may import
+  the stages (they still never import each other). `watcher.py` polls both exchanges every
+  `POLL_INTERVAL_SECONDS` (120, ±`POLL_JITTER_FRACTION`) over the last `WATCH_LOOKBACK_DAYS`
+  (3) IST days (longer windows split into 60-day requests), logs a `poll_cycle` heartbeat and
+  queues new DISCOVERED filings. `worker.py`: **a job is a company**; a worker advances its ready
+  filings oldest first (re-reading the list after each: steps change siblings), each through
+  every step it can, then its due upgrades; `WORKER_CONCURRENCY` (2) companies in parallel.
+  Status is the checkpoint, so `sweep()` (startup + every poll) is the crash recovery and the
+  retry scheduler: a filing with attempts is due at `updated_at + base * 2^(attempts-1)`
+  (capped). An LLM outage (no model answers) pauses summarising for `LLM_OUTAGE_PAUSE_SECONDS`.
+  Events (`events.py`): filing_detected, filing_status_changed, summary_ready (once),
+  summary_updated (upgrade, or a late copy added to sources), pipeline_error; each subscriber
+  has a bounded queue that drops its oldest event when full. The worker publishes status
+  changes by diffing the company's filings before/after each step. `service.py`: start
+  (queue upgrades for other-model summaries, start workers, sweep), poll loop, graceful stop
+  (`SHUTDOWN_TIMEOUT_SECONDS`, then cancel), backfill (same worker path, then drain),
+  optional `BACKFILL_ON_EMPTY_DB`. Without GEMINI_API_KEY the pipeline uses `NoKeyLLMClient`:
+  everything runs, summaries wait as EXTRACTED.
 - **HTTP politeness:** all outbound HTTP goes through `net/http.py` `PoliteHttp` (per-host rate
   limit, tenacity retries with backoff/Retry-After, circuit breaker, follows redirects). Exchange
   base URLs are settings (`NSE_BASE_URL`, `BSE_API_BASE_URL`, `BSE_SITE_BASE_URL`).
@@ -172,6 +251,9 @@ uv run python -m concalliq summarize <ids...> | --pending [--again]  # temporary
 - Extract tests use trimmed **real** transcripts in `tests/fixtures/transcripts/` (see its README)
   plus synthetic PDFs built in `tests/extract/pdfs.py`. When tuning a heuristic, re-run it over
   all PDFs in `data/raw/` and check no transcript regresses before changing tests.
+- Pipeline tests (`tests/pipeline/helpers.py`) drive poll cycles by hand (`cycle()`), mock the
+  exchanges with respx (`FakeExchanges`, records shaped like the real fixtures) and use a clock
+  that starts at the real now (backoff compares it with DB timestamps).
 - Tests must not depend on today's date: pin it (e.g. monkeypatch `ist_today`) when a code path
   computes a window from "now".
 - Runtime files go under `DATA_DIR` (gitignored). Sample outputs for the README go in `samples/` (committed).

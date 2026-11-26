@@ -8,9 +8,13 @@ from concalliq.timeutils import (
     fiscal_quarter,
     fiscal_quarter_end,
     fiscal_year,
+    format_ist,
     ist_date,
     ist_days_apart,
     last_completed_quarter,
+    next_quota_reset,
+    quota_day,
+    results_season_start,
     to_ist,
 )
 
@@ -96,3 +100,30 @@ def test_fiscal_quarter_end_rejects_bad_quarter() -> None:
 )
 def test_last_completed_quarter(call: date, expected: tuple[int, int]) -> None:
     assert last_completed_quarter(call) == expected
+
+
+@pytest.mark.parametrize(
+    ("day", "quarters", "start"),
+    [
+        (date(2026, 11, 26), 1, date(2026, 10, 1)),  # Q2 FY27 results season
+        (date(2026, 11, 26), 4, date(2026, 1, 1)),  # Q3 FY26 .. Q2 FY27 calls
+        (date(2026, 2, 10), 2, date(2025, 10, 1)),  # across a calendar year
+        (date(2026, 10, 1), 1, date(2026, 10, 1)),
+    ],
+)
+def test_results_season_start(day: date, quarters: int, start: date) -> None:
+    assert results_season_start(day, quarters) == start
+
+
+def test_quota_day_follows_us_pacific_midnight() -> None:
+    # 13:29 IST on 27 Nov is 23:59 PST on 26 Nov: still the 26 Nov quota day.
+    assert quota_day(datetime(2026, 11, 27, 7, 59, tzinfo=UTC)) == date(2026, 11, 26)
+    assert quota_day(datetime(2026, 11, 27, 8, 0, tzinfo=UTC)) == date(2026, 11, 27)
+
+
+def test_next_quota_reset_is_1330_ist_in_winter_and_1230_ist_in_summer() -> None:
+    winter = next_quota_reset(datetime(2026, 11, 27, 5, 0, tzinfo=UTC))
+    assert format_ist(winter) == "13:30 IST on 27 Nov 2026"
+    summer = next_quota_reset(datetime(2026, 7, 1, 5, 0, tzinfo=UTC))
+    assert format_ist(summer) == "12:30 IST on 01 Jul 2026"
+    assert next_quota_reset(winter) == datetime(2026, 11, 28, 8, 0, tzinfo=UTC)  # a day later

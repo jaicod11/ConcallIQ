@@ -58,4 +58,4 @@
 
 ---
 
-*AI-generated summary (fake-model, prompt v1; 2 chunks, 3 LLM calls). Every item is backed by a verbatim quote that a program checked against the transcript; items that could not be verified were removed (8 kept, 1 dropped, 0 flagged). Check important figures against the source filing.*
+*AI-generated summary (fake-model, prompt v1; 2 chunks, 3 LLM calls). Every item is backed by a verbatim quote that a program checked against the transcript; items that could not be verified were removed (8 kept, 1 dropped, 0 flagged; ⚠ marks an item only partly backed by its quote). Check important figures against the source filing.*

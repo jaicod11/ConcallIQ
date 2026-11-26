@@ -2,9 +2,19 @@ from decimal import Decimal
 
 import pytest
 
-from concalliq.models import Evidence, KeyMetric, SummaryPoint, TldrLine
-from concalliq.summarize.verify import numbers_in, verify_summary
-from tests.factories import make_summary
+from concalliq.config import DEFAULT_KEY_TERMS
+from concalliq.models import (
+    Evidence,
+    KeyMetric,
+    NotableQA,
+    SegmentNote,
+    SpeakerRole,
+    SummaryPoint,
+    TldrLine,
+    Turn,
+)
+from concalliq.summarize.verify import _Term, numbers_in, verify_summary
+from tests.factories import make_summary, make_transcript
 from tests.summarize.sample_call import call_transcript
 
 TRANSCRIPT = call_transcript(1)
@@ -131,12 +141,16 @@ def test_metric_number_not_in_transcript_is_dropped() -> None:
     assert "1500" in stats.dropped_items[0].reason
 
 
-def test_metric_number_elsewhere_in_transcript_is_flagged() -> None:
+def test_metric_number_from_elsewhere_in_the_call_is_dropped() -> None:
+    """18.5% is in the call (the EBITDA margin), but not in this item's quote: the number is
+    attached to the wrong thing."""
     summary, stats = run(
         key_metrics=[metric("18.5%", "Revenue for the quarter grew 8% year-on-year")]
     )
-    assert len(summary.key_metrics) == 1
-    assert "not in its quote" in stats.flagged_items[0].reason
+    assert summary.key_metrics == []
+    assert stats.dropped_items[0].reason == (
+        "number(s) 18.5 not in its evidence quotes (only elsewhere in the call)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -160,6 +174,8 @@ def test_number_format_variants_match(value: str) -> None:
         ("$5.2 bn, 1.5x", {Decimal("5.2"), Decimal("1.5")}),
         ("September'26 EOP loan growth", {Decimal("2026")}),
         ("Rs.60,900 Crores and Rs.271", {Decimal("60900"), Decimal("271")}),  # Airtel's style
+        ("over 200 million 5G users, 4G too", {Decimal("200")}),  # 5G is a name (Airtel)
+        ("100MW plant, 15G", {Decimal("100")}),
         ("as of Mar ’27", {Decimal("2027")}),
         ("FY'27 and Q2'27 stay labels", {Decimal("27")}),  # not months: left alone
     ],
@@ -213,3 +229,212 @@ def test_stats_count_everything() -> None:
         management_commentary=[good, bad], tldr=[TldrLine(text="Demand strong.", based_on=["mc1"])]
     )
     assert (stats.kept, stats.dropped) == (2, 1)
+
+
+# ---------------------------------------------------------------------- paraphrase vs quotes
+# Real sentences from the HDFC Bank Q2 FY27 call, and paraphrases a model actually wrote.
+
+KUNAL_Q = (
+    "So, what is ideally leading to this? And the related question is on interest expense "
+    "side, particularly this time, there is a sequential uptick in the absolute term."
+)
+SRINI_A = (
+    "So if you look at the deposit growth that we have had, 1.57 trillion, almost 1.3 trillion "
+    "is the growth in time deposit. So, that outweighs from an overall cost mix point of view"
+)
+PARAG_Q = (
+    "So, my basic question was, one is definitely that because of the rate cycle itself, I "
+    "think for almost all banks, I think Q2 should be the bottom of the margins, right?"
+)
+SASHI_A = "The trajectory will be upward from the next quarter onwards."
+EX_AGRI = (
+    "This is also reflected in the rising growth trend in EOP loan book, especially for retail "
+    "assets ex agri, September'26 annual growth is about 11.2% compared to 9.1% as of June'26 "
+    "and 7.4% as of March'26."
+)
+PSL = "See, our PSL achievement is at aggregate level, about 50% or so."
+GNPA = (
+    "Our asset quality remains pristine, with GNPA at 1.11%, 13 basis points lower than "
+    "year-on-year."
+)
+
+HDFC_TURNS = [
+    Turn(speaker="Kunal Shah", role=SpeakerRole.ANALYST, organization="Citi", text=KUNAL_Q),
+    Turn(speaker="Srinivasan Vaidyanathan", role=SpeakerRole.MANAGEMENT, text=SRINI_A),
+    Turn(speaker="Parag Thakkar", role=SpeakerRole.ANALYST, organization="Fort", text=PARAG_Q),
+    Turn(speaker="Sashidhar Jagdishan", role=SpeakerRole.MANAGEMENT, text=SASHI_A),
+    Turn(speaker="Sashidhar Jagdishan", role=SpeakerRole.MANAGEMENT, text=f"{EX_AGRI} {GNPA}"),
+    Turn(speaker="Srinivasan Vaidyanathan", role=SpeakerRole.MANAGEMENT, text=PSL),
+]
+HDFC = make_transcript(
+    1, turns=HDFC_TURNS, text="\n\n".join(f"{t.speaker}: {t.text}" for t in HDFC_TURNS)
+)
+
+
+def run_hdfc(**sections: list) -> tuple:  # noqa: ANN003 - the summary's sections
+    base = {
+        name: []
+        for name in (
+            "management_commentary",
+            "guidance",
+            "segment_performance",
+            "key_metrics",
+            "notable_qa",
+            "risks",
+            "tldr",
+        )
+    }
+    base.update(sections)
+    return verify_summary(
+        make_summary(**base),
+        transcript_text=HDFC.text,
+        turns=HDFC.turns,
+        key_terms=DEFAULT_KEY_TERMS,
+    )
+
+
+def qa(question: str, answer: str, *quotes: tuple[str, str]) -> NotableQA:
+    return NotableQA(
+        id="qa1",
+        question=question,
+        answer=answer,
+        asked_by="Kunal Shah (Citi)",
+        evidence=[Evidence(quote=q, speaker=s) for q, s in quotes],
+    )
+
+
+def test_question_paraphrase_with_a_term_its_quote_lacks_is_flagged() -> None:
+    """The question says "NIM decline"; Kunal Shah's quote never mentions NIM."""
+    item = qa(
+        "Kunal Shah asked why the NIM decline is similar to other players and what is driving "
+        "the interest expense uptick.",
+        "Management explained the deposit mix.",
+        (KUNAL_Q, "Kunal Shah"),
+        (SRINI_A, "Srinivasan Vaidyanathan"),
+    )
+    summary, stats = run_hdfc(notable_qa=[item])
+    [kept] = summary.notable_qa  # kept, but marked
+    assert kept.flags == ["term(s) NIM not in its evidence"]
+    assert stats.flagged == 1
+
+
+def test_answer_paraphrase_adding_a_cause_is_flagged() -> None:
+    """ "retail back book repricing accounts for the margin trend" is not in the quoted answer."""
+    item = qa(
+        "Kunal Shah asked what is driving the interest expense uptick.",
+        "Management explained that the mix of time deposits outweighs the cost mix, and that "
+        "retail back book repricing accounts for the margin trend.",
+        (KUNAL_Q, "Kunal Shah"),
+        (SRINI_A, "Srinivasan Vaidyanathan"),
+    )
+    summary, _ = run_hdfc(notable_qa=[item])
+    assert summary.notable_qa[0].flags == [
+        "term(s) repricing, back book, margin not in its evidence"
+    ]
+
+
+def test_answer_paraphrase_adding_terms_is_flagged() -> None:
+    """Parag Thakkar's answer: "rate hikes are a tailwind for the floating book" isn't quoted."""
+    item = qa(
+        "Parag Thakkar asked if Q2 is the bottom of the margins for banks.",
+        "Management confirmed that rate hikes are a tailwind for the floating book and the "
+        "trajectory will be upward from the next quarter onwards.",
+        (PARAG_Q, "Parag Thakkar"),
+        (SASHI_A, "Sashidhar Jagdishan"),
+    )
+    summary, _ = run_hdfc(notable_qa=[item])
+    assert summary.notable_qa[0].flags == [
+        "term(s) floating, rate hike, tailwind not in its evidence"
+    ]
+
+
+def test_faithful_paraphrase_is_not_flagged() -> None:
+    item = qa(
+        "Parag Thakkar asked if Q2 is the bottom of the margins for banks.",
+        "Management said the trajectory will be upward from the next quarter onwards.",
+        (PARAG_Q, "Parag Thakkar"),
+        (SASHI_A, "Sashidhar Jagdishan"),
+    )
+    summary, stats = run_hdfc(notable_qa=[item])
+    assert summary.notable_qa[0].flags == [] and stats.flagged == 0
+
+
+def test_number_in_a_question_must_be_in_its_quotes() -> None:
+    item = qa(
+        "Kunal Shah asked about the 3.32% margin.",  # 3.32 is nowhere in these quotes
+        "Management explained the deposit mix.",
+        (KUNAL_Q, "Kunal Shah"),
+        (SRINI_A, "Srinivasan Vaidyanathan"),
+    )
+    summary, stats = run_hdfc(notable_qa=[item])
+    assert summary.notable_qa == []
+    assert "3.32 not in its evidence quotes" in stats.dropped_items[0].reason
+
+
+def hdfc_metric(
+    name: str, value: str, *quotes: str, speaker: str = "Sashidhar Jagdishan"
+) -> KeyMetric:
+    return KeyMetric(
+        id="km1",
+        metric=name,
+        value=value,
+        evidence=[Evidence(quote=q, speaker=speaker) for q in quotes],
+    )
+
+
+def test_metric_name_must_come_from_its_evidence() -> None:
+    """The sentence with 11.2% doesn't say what grew; the words before it do."""
+    number_only = "September'26 annual growth is about 11.2% compared to 9.1% as of June'26"
+    summary, _ = run_hdfc(
+        key_metrics=[hdfc_metric("Retail assets ex agri loan growth", "11.2%", number_only)]
+    )
+    assert summary.key_metrics[0].flags == [
+        "metric name 'Retail assets ex agri loan growth' not backed by its evidence "
+        "(retail, assets, ex, agri, loan)"
+    ]
+
+    with_context = "rising growth trend in EOP loan book, especially for retail assets ex agri"
+    summary, stats = run_hdfc(
+        key_metrics=[
+            hdfc_metric("Retail assets ex agri loan growth", "11.2%", with_context, number_only)
+        ]
+    )
+    assert summary.key_metrics[0].flags == [] and stats.flagged == 0
+
+
+def test_metric_name_must_be_the_speakers_own_term() -> None:
+    """The model wrote "PSH"; the speaker said PSL."""
+    srini = "Srinivasan Vaidyanathan"
+    summary, _ = run_hdfc(key_metrics=[hdfc_metric("PSH achievement", "50%", PSL, speaker=srini)])
+    assert summary.key_metrics[0].flags == [
+        "metric name 'PSH achievement' not backed by its evidence (psh)"
+    ]
+    summary, _ = run_hdfc(key_metrics=[hdfc_metric("PSL achievement", "50%", PSL, speaker=srini)])
+    assert summary.key_metrics[0].flags == []
+
+
+def test_metric_name_may_use_a_synonym_from_the_key_terms() -> None:
+    summary, _ = run_hdfc(key_metrics=[hdfc_metric("Gross NPA", "1.11%", GNPA)])
+    assert summary.key_metrics[0].flags == []
+
+
+def test_segment_name_must_come_from_its_evidence() -> None:
+    number_only = "September'26 annual growth is about 11.2% compared to 9.1% as of June'26"
+    segment = SegmentNote(
+        id="seg1",
+        segment="Retail assets ex agri",
+        notes="Annual growth of about 11.2%.",
+        evidence=[Evidence(quote=number_only, speaker="Sashidhar Jagdishan")],
+    )
+    summary, _ = run_hdfc(segment_performance=[segment])
+    assert summary.segment_performance[0].flags == [
+        "segment name 'Retail assets ex agri' not backed by its evidence (retail, assets, ex, agri)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "used"),
+    [("margins fell", True), ("the margin", True), ("a marginal decrease", False)],
+)
+def test_key_terms_match_whole_words_and_plurals(text: str, used: bool) -> None:
+    assert _Term.parse("margin").used_in(text) is used

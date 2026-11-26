@@ -10,6 +10,44 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Domain terms the grounding check looks for in an item's paraphrase: if one is used there, the
+# item's own evidence quotes must use it too (or a synonym after "|"), else the item is flagged.
+# Matched case-insensitively at word starts, plural "s" allowed ("margin" matches "margins").
+DEFAULT_KEY_TERMS = (
+    "NIM|net interest margin",
+    "CASA|current account|savings account",
+    "GNPA|gross NPA|gross non-performing",
+    "NNPA|net NPA|net non-performing",
+    "PAT|profit after tax|net profit",
+    "ROA|return on asset",
+    "ROE|return on equity",
+    "LCR|liquidity coverage",
+    "LDR|loan to deposit|loan-to-deposit|CD ratio",
+    "PSL|priority sector",
+    "MCLR",
+    "credit cost",
+    "slippage",
+    "provision",
+    "repricing|repriced",
+    "back book",
+    "floating",
+    "rate hike|rate increase",
+    "rate cut",
+    "tailwind",
+    "headwind",
+    "margin",
+    "guidance|outlook",
+    "EBITDA",
+    "ARPU",
+    "capex|capital expenditure",
+    "TCV|total contract value|deal value",
+    "attrition",
+    "utilisation|utilization",
+    "headcount",
+    "constant currency|CC",
+    "R&D|research and development",
+)
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 ThinkingLevel = Literal["minimal", "low", "medium", "high"]
 LogFormat = Literal["console", "json"]
@@ -29,10 +67,19 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     # Tried in order, per call, only when the model before is overloaded (503 / 5xx after its
     # retries). Never on 429 (rate limit): that just backs off. Comma-separated; "" = no fallback.
-    # Default checked on a free-tier key 2026-11-26: a full Flash model first, a lite one last.
-    # Not gemini-3.7-flash: its requests count against gemini-3.8-flash's daily quota.
+    # Default checked on a free-tier key 2026-11-26: gemini-3.8-flash (GEMINI_MODEL) ->
+    # gemini-3.6-flash -> gemini-3.5-flash-lite, each with its own daily quota. Not
+    # gemini-3.7-flash: its requests count against gemini-3.8-flash's daily quota.
     gemini_fallback_models: str = "gemini-3.6-flash,gemini-3.5-flash-lite"
     gemini_requests_per_minute: int = Field(default=10, gt=0)
+    # Free tier: 20 requests per model per quota day (resets at midnight US Pacific, ~13:30 IST);
+    # failed requests count too. Counted in the DB (llm_usage); a model at its cap is skipped.
+    gemini_daily_limit: int = Field(default=20, ge=1)
+    # Per-model caps that differ, as JSON: GEMINI_DAILY_LIMITS='{"gemini-3.5-flash-lite": 500}'.
+    gemini_daily_limits: dict[str, int] = Field(default_factory=dict)
+    # Requests per model kept back for retries (503s, an invalid-JSON retry): a summary is only
+    # started on a model if its estimated calls fit in limit - used - reserve.
+    gemini_budget_reserve: int = Field(default=2, ge=0)
     # Thinking effort per step. The model defaults to "medium"; the map step only extracts
     # quotes from one chunk, so "low" is enough and cheaper. Values: minimal/low/medium/high.
     gemini_map_thinking_level: ThinkingLevel = "low"
@@ -40,20 +87,49 @@ class Settings(BaseSettings):
     gemini_max_attempts: int = Field(default=4, ge=1)  # per call, on 429 / 5xx / timeouts
     gemini_timeout_seconds: float = Field(default=180.0, gt=0)
 
+    # How long to wait before trying the primary model again to upgrade a summary a fallback
+    # model wrote, when Gemini gave no retryDelay (a 503 outage rather than a spent quota).
+    summary_upgrade_retry_minutes: int = Field(default=60, ge=1)
+
     # --- Summarize stage ---
-    # Chunk budget for the map step, estimated as characters / 4.
-    summary_chunk_tokens: int = Field(default=7000, ge=500)
+    # Chunk budget for the map step, estimated as characters / 4. 16k tokens (~64k characters)
+    # makes a typical 15-40 page transcript one or two map calls; longer ones get more chunks.
+    summary_chunk_tokens: int = Field(default=16_000, ge=500)
     # How much of the previous chunk's last turn is repeated as context in the next chunk.
     summary_overlap_chars: int = Field(default=600, ge=0)
     # Minimum rapidfuzz partial_ratio (0-100) for an evidence quote to count as found.
     grounding_min_score: int = Field(default=92, ge=50, le=100)
+    # See DEFAULT_KEY_TERMS. As an env var: a JSON list, e.g. GROUNDING_KEY_TERMS='["NIM|..."]'.
+    grounding_key_terms: list[str] = Field(default_factory=lambda: list(DEFAULT_KEY_TERMS))
     # Re-runs reuse LLM answers from data/cache/llm instead of spending quota again.
     llm_cache_enabled: bool = True
 
-    # --- Polling / exchanges ---
+    # --- Pipeline (watch / backfill) ---
     # Lower bound stops a typo like POLL_INTERVAL_SECONDS=1 from hammering the exchanges
     # (and getting our IP blocked).
-    poll_interval_seconds: int = Field(default=60, ge=10)
+    poll_interval_seconds: int = Field(default=120, ge=10)
+    # Each wait is the interval +/- this fraction, so polls don't land on a fixed beat.
+    poll_jitter_fraction: float = Field(default=0.1, ge=0, le=0.5)
+    # Every poll asks for this many past days (IST), so nothing is missed between polls or
+    # after the service was down for a while.
+    watch_lookback_days: int = Field(default=3, ge=1, le=60)
+    # Filings processed at the same time (filings of one company always one after another).
+    worker_concurrency: int = Field(default=2, ge=1, le=16)
+    # After a failed attempt a filing waits base * 2^(attempts-1) seconds (capped) to retry.
+    retry_backoff_base_seconds: float = Field(default=60.0, gt=0)
+    retry_backoff_max_seconds: float = Field(default=3600.0, gt=0)
+    # When no LLM model can answer at all, summarising pauses this long (others carry on).
+    llm_outage_pause_seconds: float = Field(default=600.0, gt=0)
+    # On SIGINT/SIGTERM, in-flight steps get this long to finish before they are cancelled.
+    shutdown_timeout_seconds: float = Field(default=30.0, gt=0)
+    # With an empty database, `watch` first backfills the latest results season.
+    backfill_on_empty_db: bool = False
+    # An audio-only announcement up to this many days before a transcript can be its call's.
+    audio_link_window_days: int = Field(default=10, ge=1)
+    # Events buffered per subscriber (WebSocket client); beyond that the oldest are dropped.
+    event_queue_size: int = Field(default=100, ge=1)
+
+    # --- Exchanges ---
     # Exchange base URLs. NSE moved its API from www.nseindia.com to www.nseindia.in in Nov 2026;
     # making these settings means the next move is a config change, not a code change.
     nse_base_url: str = "https://www.nseindia.in"
@@ -123,6 +199,16 @@ class Settings(BaseSettings):
     def text_dir(self) -> Path:
         """Clean transcript text, as data/text/<company>/<quarter>.txt."""
         return self.data_dir / "text"
+
+    @model_validator(mode="after")
+    def _reserve_below_limit(self) -> Self:
+        if self.gemini_budget_reserve >= self.gemini_daily_limit:
+            raise ValueError("GEMINI_BUDGET_RESERVE must be below GEMINI_DAILY_LIMIT")
+        return self
+
+    def daily_limit(self, model: str) -> int:
+        """Requests per quota day for `model` (GEMINI_DAILY_LIMITS, else GEMINI_DAILY_LIMIT)."""
+        return self.gemini_daily_limits.get(model, self.gemini_daily_limit)
 
     @property
     def fallback_models(self) -> list[str]:

@@ -61,9 +61,13 @@ ID_PREFIX = {
 }
 
 
+# Fields only the code fills in (the grounding check's flags): not part of what the LLM sees.
+_CODE_ONLY_FIELDS = frozenset({"flags"})
+
+
 def llm_schema(model: type[BaseModel]) -> dict[str, Any]:
     """The model's JSON schema in the simple form structured output handles best: references
-    ($ref/$defs) inlined, and descriptive-only keys (title, default) removed."""
+    ($ref/$defs) inlined, descriptive-only keys (title, default) and code-only fields removed."""
     schema = model.model_json_schema()
     definitions = schema.pop("$defs", {})
 
@@ -71,6 +75,16 @@ def llm_schema(model: type[BaseModel]) -> dict[str, Any]:
         if isinstance(node, dict):
             if "$ref" in node:
                 return simplify(definitions[node["$ref"].split("/")[-1]])
+            if isinstance(node.get("properties"), dict):
+                node = {
+                    **node,
+                    "properties": {
+                        k: v for k, v in node["properties"].items() if k not in _CODE_ONLY_FIELDS
+                    },
+                    "required": [r for r in node.get("required", []) if r not in _CODE_ONLY_FIELDS],
+                }
+                if not node["required"]:
+                    del node["required"]
             return {k: simplify(v) for k, v in node.items() if k not in ("title", "default")}
         if isinstance(node, list):
             return [simplify(item) for item in node]

@@ -1,5 +1,6 @@
 """The Gemini client against a stand-in for the SDK (no network), the cache, and the fake."""
 
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,15 +21,14 @@ from tests.summarize.gemini_stub import (
     FALLBACK,
     LITE,
     PRIMARY,
+    REQUEST,
+    Clock,
     FakeModels,
+    ModelsByName,
     gemini_client,
     overloaded,
     quota_error,
     response,
-)
-
-REQUEST = LLMRequest(
-    step="map", system="rules", prompt="the chunk", schema={"type": "object"}, thinking_level="low"
 )
 
 
@@ -118,13 +118,42 @@ async def test_429_backs_off_but_never_falls_back() -> None:
     assert 17.0 in sleep.calls  # it did back off as the API asked
 
 
-async def test_daily_quota_is_not_retried_and_says_how_long_to_wait() -> None:
-    """Free tier, 20 requests/day: Gemini answers 429 with retryDelay ~18 h. Retrying in a
-    minute can only fail again, so give up at once (the filing is postponed, not failed)."""
-    models = FakeModels(quota_error("65256s"))
-    with pytest.raises(LLMUnavailableError, match=r"quota exhausted, Gemini asks to wait 18\.1 h"):
-        await gemini_client(models, fallbacks=[LITE], max_attempts=4).generate(REQUEST)
+async def test_daily_quota_falls_back_and_skips_the_model_until_its_reset() -> None:
+    """Free tier, 20 requests/day: Gemini answers 429 with retryDelay ~18 h. Retrying can only
+    fail again, so the call moves on at once, and later calls don't even ask until the reset."""
+    clock = Clock()
+    models = ModelsByName({PRIMARY: quota_error("65256s"), LITE: lambda config: response()})
+    llm = gemini_client(models, fallbacks=[LITE], max_attempts=4, clock=clock)
+
+    first = await llm.generate(REQUEST)
+
+    assert models.models_called() == [PRIMARY, LITE]  # not retried 4 times
+    assert first.model == LITE
+    assert first.fallback_reason == f"{PRIMARY}: 429 daily quota spent, retry in 18.1 h"
+    reset = clock.now + timedelta(seconds=65256)
+    assert llm.available_at(PRIMARY) == reset
+
+    second = await llm.generate(REQUEST)
+    assert models.models_called() == [PRIMARY, LITE, LITE]  # primary skipped, no request
+    assert second.model == LITE and "quota spent until" in second.fallback_reason
+
+    clock.now = reset + timedelta(seconds=1)
+    models.behaviour[PRIMARY] = lambda config: response()
+    assert llm.available_at(PRIMARY) is None
+    assert (await llm.generate(REQUEST)).model == PRIMARY  # back after the reset
+
+
+async def test_without_fallback_only_the_primary_is_asked() -> None:
+    """Upgrading a fallback summary must not just produce another fallback summary."""
+    models = ModelsByName({PRIMARY: quota_error("3600s"), LITE: lambda config: response()})
+    llm = gemini_client(models, fallbacks=[LITE])
+
+    with pytest.raises(LLMUnavailableError, match="429 daily quota spent"):
+        await llm.generate(REQUEST, models=[PRIMARY])
     assert models.models_called() == [PRIMARY]
+    with pytest.raises(LLMUnavailableError, match="quota spent until"):
+        await llm.generate(REQUEST, models=[PRIMARY])
+    assert models.models_called() == [PRIMARY]  # known to be out: not asked again
 
 
 async def test_a_rate_limited_fallback_stops_the_chain() -> None:
@@ -138,7 +167,7 @@ async def test_every_model_overloaded_names_them_all() -> None:
     models = FakeModels(*[overloaded() for _ in range(4)])
     with pytest.raises(
         LLMUnavailableError,
-        match=rf"map: all Gemini models unavailable \({PRIMARY}: 503, {LITE}: 503\)",
+        match=rf"map: all Gemini models unavailable \({PRIMARY}: 503; {LITE}: 503\)",
     ):
         await gemini_client(models, fallbacks=[LITE], max_attempts=2).generate(REQUEST)
     assert models.models_called() == [PRIMARY, PRIMARY, LITE, LITE]

@@ -275,3 +275,37 @@ def test_media_call_then_earnings_call_split_like_icici_bank() -> None:
     }
     media = [t for t in split.turns if t.session is CallSession.MEDIA_CALL]
     assert media[-1].text == "Thank you. This brings the conference call to an end."
+
+
+def test_opening_remarks_headings_like_icici_bank() -> None:
+    """ICICI Bank: no "Sandeep Bakhshi:" label anywhere, just a heading before his speech. The
+    full name comes from the moderator's hand-over, "Anindya" from his later Q&A labels."""
+    paragraphs = [
+        "Moderator: Ladies and gentlemen, good day, and welcome to ICICI Bank Limited Q2 FY27 "
+        "Earnings Conference Call.",
+        "I now hand the conference over to Mr. Sandeep Bakhshi, Managing Director and Chief "
+        "Executive Officer of ICICI Bank. Thank you, and over to you, sir.",
+        "Mr. Bakhshi's opening remarks:",
+        "Thank you. Good evening to all of you and welcome to the ICICI Bank Earnings Call.",
+        "I now hand the call over to Anindya.",
+        "Anindya's opening remarks:",
+        "Thank you, Sandeep. I will talk about loan growth and credit quality.",
+        "Moderator: Thank you. The first question is from the line of Kunal Shah from Citi.",
+        "Kunal Shah: What drove the margin?",
+        "Anindya Banerjee: Mainly the deposit mix.",
+        "Kunal Shah: And credit costs?",
+        "Anindya Banerjee: Stable.",
+    ]
+    turns = split_turns(paragraphs, company_name="ICICI Bank Limited").turns
+    assert [(t.speaker, t.role) for t in turns] == [
+        ("Moderator", SpeakerRole.MODERATOR),
+        ("Sandeep Bakhshi", SpeakerRole.MANAGEMENT),
+        ("Anindya Banerjee", SpeakerRole.MANAGEMENT),
+        ("Moderator", SpeakerRole.MODERATOR),
+        ("Kunal Shah", SpeakerRole.ANALYST),
+        ("Anindya Banerjee", SpeakerRole.MANAGEMENT),
+        ("Kunal Shah", SpeakerRole.ANALYST),
+        ("Anindya Banerjee", SpeakerRole.MANAGEMENT),
+    ]
+    assert turns[1].text.startswith("Thank you. Good evening")  # the heading itself is not text
+    assert "opening remarks" not in turns[0].text

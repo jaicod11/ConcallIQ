@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Date,
     DateTime,
     Enum,
@@ -150,6 +151,31 @@ class TranscriptRow(Base):
     # The full ExtractedTranscript (text, turns, warnings, ...) as JSON.
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
     extracted_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class LLMUsageRow(Base):
+    """Requests per LLM model per quota day (see models.LLMUsage)."""
+
+    __tablename__ = "llm_usage"
+    __table_args__ = (UniqueConstraint("model", "quota_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model: Mapped[str] = mapped_column(String(100))
+    quota_day: Mapped[date] = mapped_column(Date)
+    ok_calls: Mapped[int] = mapped_column(Integer, default=0)
+    failed_calls: Mapped[int] = mapped_column(Integer, default=0)
+    exhausted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SummaryUpgradeRow(Base):
+    """Summaries to redo with the primary model (see models.SummaryUpgrade)."""
+
+    __tablename__ = "summary_upgrades"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    filing_id: Mapped[int] = mapped_column(ForeignKey("filings.id"), unique=True)
+    due_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    reason: Mapped[str] = mapped_column(Text)
 
 
 class SummaryRow(Base):

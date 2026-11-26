@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from concalliq.dedup import (
     QuarterAction,
     decide_by_quarter,
+    find_audio_recordings,
     find_metadata_duplicate,
     hash_match_reason,
     metadata_match_reason,
@@ -123,3 +124,32 @@ def test_same_quarter_same_exchange_older_is_superseded() -> None:
 def test_same_timestamp_later_row_wins() -> None:
     twin = make_filing(id=9, exchange=Exchange.NSE, announced_at=NSE_COPY.announced_at)
     assert decide_by_quarter(twin, "Q2 FY27", [NSE_COPY]).action is QuarterAction.SUPERSEDES
+
+
+def test_audio_recording_is_linked_to_its_calls_transcript() -> None:
+    transcript = make_filing(id=10, announced_at=datetime(2026, 10, 29, 18, 0, tzinfo=IST))
+    recording = make_filing(
+        id=9,
+        classification=Classification.AUDIO_ONLY,
+        announced_at=datetime(2026, 10, 27, 19, 0, tzinfo=IST),
+    )
+    older_call = make_filing(  # an earlier quarter's recording
+        id=8,
+        classification=Classification.AUDIO_ONLY,
+        announced_at=datetime(2026, 7, 20, 19, 0, tzinfo=IST),
+    )
+    matches = find_audio_recordings(transcript, date(2026, 10, 27), [recording, older_call], 10)
+    [(audio, reason)] = matches
+    assert audio.id == 9
+    assert "audio recording of the call" in reason and "filing 10" in reason
+
+
+def test_audio_before_the_call_date_is_not_its_recording() -> None:
+    transcript = make_filing(id=10, announced_at=datetime(2026, 10, 29, 18, 0, tzinfo=IST))
+    earlier = make_filing(
+        id=9,
+        classification=Classification.AUDIO_ONLY,
+        announced_at=datetime(2026, 10, 25, 19, 0, tzinfo=IST),  # before the 27 Oct call
+    )
+    assert find_audio_recordings(transcript, date(2026, 10, 27), [earlier], 10) == []
+    assert len(find_audio_recordings(transcript, None, [earlier], 10)) == 1  # date unknown

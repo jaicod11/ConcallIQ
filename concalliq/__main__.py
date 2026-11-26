@@ -1,7 +1,8 @@
 """Command-line entry point: `python -m concalliq <command>` (or just `concalliq <command>`)."""
 
 import asyncio
-from datetime import datetime, time, timedelta
+import signal
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -9,9 +10,8 @@ import typer
 
 from concalliq import __version__
 from concalliq.config import Settings, get_settings
-from concalliq.extract import ExtractService, extract_pdf, open_extract_service
+from concalliq.extract import ExtractReport, ExtractService, extract_pdf, open_extract_service
 from concalliq.extract.errors import ExtractError
-from concalliq.ingest import IngestReport, open_ingest_service
 from concalliq.logging import configure_logging
 from concalliq.models import (
     Classification,
@@ -20,11 +20,15 @@ from concalliq.models import (
     ExtractedTranscript,
     Filing,
     FilingStatus,
+    LLMBudgetStatus,
+    utcnow,
 )
+from concalliq.pipeline import EventType, open_pipeline
 from concalliq.storage import Repository, create_engine, init_db, make_sessionmaker
 from concalliq.summarize import MissingApiKeyError, SummarizeReport, build_summarize_service
-from concalliq.timeutils import IST, ist_today, to_ist
-from concalliq.watchlist import WatchlistError, load_watchlist
+from concalliq.summarize.service import SummaryPlan
+from concalliq.timeutils import IST, format_ist, ist_today, results_season_start, to_ist
+from concalliq.watchlist import WatchlistError
 
 app = typer.Typer(name="concalliq", no_args_is_help=True, add_completion=False)
 
@@ -44,57 +48,84 @@ def version() -> None:
 
 
 @app.command()
-def ingest(
-    days: int = typer.Option(60, min=1, max=365, help="How many days back to look (IST dates)."),
-    company: str | None = typer.Option(
-        None, help="Only this company: NSE symbol, BSE scrip code or ISIN."
-    ),
-    show_all: bool = typer.Option(
-        False, "--all", help="Also list announcements classified as not relevant."
-    ),
-) -> None:
-    """(Temporary) Run the ingest stage once and print what it found."""
+def watch() -> None:
+    """Run the pipeline unattended: poll NSE/BSE, then download, extract and summarise every
+    new transcript. Stops cleanly on Ctrl-C / SIGTERM (work in progress resumes next time)."""
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
     try:
-        companies = load_watchlist(settings.watchlist_path)
+        asyncio.run(_watch(settings))
     except WatchlistError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from exc
-    if company:
-        wanted = company.strip().upper()
-        companies = [c for c in companies if wanted in {c.nse_symbol, c.bse_scrip_code, c.isin}]
-        if not companies:
-            typer.echo(f"error: {company!r} is not in the watchlist", err=True)
-            raise typer.Exit(2)
-    asyncio.run(_run_ingest(settings, companies, days, show_all))
 
 
-async def _run_ingest(
-    settings: Settings, companies: list[Company], days: int, show_all: bool
+async def _watch(settings: Settings) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signal_number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(signal_number, stop.set)  # finish or checkpoint, then exit
+    async with open_pipeline(settings) as pipeline:
+        await pipeline.run(stop)
+
+
+@app.command()
+def backfill(
+    company: str | None = typer.Option(
+        None, help="Only this company: NSE symbol, BSE scrip code or ISIN."
+    ),
+    every_company: bool = typer.Option(False, "--all", help="Every company in the watchlist."),
+    quarters: int | None = typer.Option(
+        None, min=1, max=12, help="The last N results seasons (quarters)."
+    ),
+    days: int | None = typer.Option(None, min=1, max=730, help="The last N days (IST)."),
 ) -> None:
-    settings.ensure_dirs()
-    engine = create_engine(settings.database_url)
+    """Find and process past transcripts through the same worker path as `watch`, then exit."""
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    if (company is not None) == every_company:  # neither, or both
+        typer.echo("error: give --company X or --all", err=True)
+        raise typer.Exit(2)
+    if (quarters is None) == (days is None):
+        typer.echo("error: give --quarters N or --days N", err=True)
+        raise typer.Exit(2)
+    today = ist_today()
+    start = results_season_start(today, quarters) if quarters else today - timedelta(days=days or 0)
     try:
-        await init_db(engine)
-        repo = Repository(make_sessionmaker(engine))
-        saved = [await repo.upsert_company(c) for c in companies]
-        end = ist_today()
-        start = end - timedelta(days=days)
-        async with open_ingest_service(settings, repo) as service:
-            report = await service.run(start, end, saved)
+        asyncio.run(_backfill(settings, company, start, today))
+    except WatchlistError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+async def _backfill(settings: Settings, company_code: str | None, start: date, today: date) -> None:
+    async with open_pipeline(settings) as pipeline:
+        companies = await pipeline.repo.list_companies()
+        if company_code:
+            wanted = company_code.strip().upper()
+            companies = [c for c in companies if wanted in {c.nse_symbol, c.bse_scrip_code, c.isin}]
+            if not companies:
+                typer.echo(f"error: {company_code!r} is not in the watchlist", err=True)
+                raise typer.Exit(2)
+        events = pipeline.bus.subscribe("backfill")
+        await pipeline.start()
+        try:
+            poll = await pipeline.backfill(start, today, companies=companies)
+        finally:
+            await pipeline.stop()
         since = datetime.combine(start, time.min, tzinfo=IST)
-        await _print_results(repo, saved, since, report, show_all)
-    finally:
-        await engine.dispose()
+        await _print_results(pipeline.repo, companies, since, show_all=False)
+        summaries = [e for e in events.pending() if e.type is EventType.SUMMARY_READY]
+        typer.echo(
+            f"\nwindow {start}..{today}: {poll.seen} announcements, {poll.new} new, "
+            f"{len(summaries)} summarised, {len(poll.errors)} exchange errors"
+        )
+        for error in poll.errors:
+            typer.echo(f"  error: {error}")
 
 
 async def _print_results(
-    repo: Repository,
-    companies: list[Company],
-    since: datetime,
-    report: IngestReport,
-    show_all: bool,
+    repo: Repository, companies: list[Company], since: datetime, *, show_all: bool
 ) -> None:
     for company in companies:
         assert company.id is not None
@@ -109,17 +140,9 @@ async def _print_results(
         for filing in shown:
             typer.echo(_format_filing(filing))
         if hidden:
-            typer.echo(f"  ... and {hidden} not-relevant announcements (use --all to list them)")
+            typer.echo(f"  ... and {hidden} not-relevant announcements")
         if not filings:
             typer.echo("  (no announcements in this window)")
-
-    typer.echo(
-        f"\nnew: {len(report.new_filings)}, already known: {report.already_known}, "
-        f"downloaded: {len(report.downloaded)}, duplicates: {len(report.duplicates)}, "
-        f"failures: {len(report.failures)}"
-    )
-    for failure in report.failures:
-        typer.echo(f"  failure: {failure}")
 
 
 def _format_filing(filing: Filing) -> str:
@@ -146,6 +169,9 @@ def extract(
     target: str | None = typer.Argument(None, help="A filing id from the database, or a PDF path."),
     pending: bool = typer.Option(False, "--pending", help="Extract every DOWNLOADED filing."),
     show_turns: int = typer.Option(5, "--turns", help="How many speaker turns to print."),
+    again: bool = typer.Option(
+        False, "--again", help="Re-extract an EXTRACTED/SUMMARIZED filing (after a fix)."
+    ),
 ) -> None:
     """(Temporary) Extract a filing (updates the DB) or a PDF file (read-only) and print it."""
     settings = get_settings()
@@ -165,23 +191,29 @@ def extract(
             raise typer.Exit(1) from exc
         _print_transcript(transcript, show_turns)
         return
-    asyncio.run(_run_extract(settings, int(target) if target else None, show_turns))
+    asyncio.run(_run_extract(settings, int(target) if target else None, show_turns, again))
 
 
-async def _run_extract(settings: Settings, filing_id: int | None, show_turns: int) -> None:
+async def _run_extract(
+    settings: Settings, filing_id: int | None, show_turns: int, again: bool = False
+) -> None:
     settings.ensure_dirs()
     engine = create_engine(settings.database_url)
     try:
         await init_db(engine)
         repo = Repository(make_sessionmaker(engine))
         async with open_extract_service(settings, repo) as service:
-            await _extract_and_print(repo, service, filing_id, show_turns)
+            await _extract_and_print(repo, service, filing_id, show_turns, again)
     finally:
         await engine.dispose()
 
 
 async def _extract_and_print(
-    repo: Repository, service: ExtractService, filing_id: int | None, show_turns: int
+    repo: Repository,
+    service: ExtractService,
+    filing_id: int | None,
+    show_turns: int,
+    again: bool = False,
 ) -> None:
     if filing_id is None:  # --pending
         report = await service.run()
@@ -196,8 +228,12 @@ async def _extract_and_print(
     if filing is None:
         typer.echo(f"error: no filing #{filing_id}", err=True)
         raise typer.Exit(2)
-    if filing.status is FilingStatus.DOWNLOADED:
-        report = await service.run([filing_id])
+    if filing.status is FilingStatus.DOWNLOADED or again:
+        report = ExtractReport()
+        if again:
+            await service.reextract(filing, report)
+        else:
+            report = await service.run([filing_id])
         for failure in report.failures:
             typer.echo(f"failure: {failure}")
     else:
@@ -250,6 +286,14 @@ def summarize(
     again: bool = typer.Option(
         False, "--again", help="Also re-summarise SUMMARIZED filings (replaces their summary)."
     ),
+    reverify: bool = typer.Option(
+        False, "--reverify", help="Only re-run the grounding check on stored summaries (no LLM)."
+    ),
+    plan: bool = typer.Option(
+        False,
+        "--plan",
+        help="Show what would run today (calls, model, budget left) without calling the API.",
+    ),
 ) -> None:
     """(Temporary) Summarise a transcript with Gemini (map-reduce + grounding check)."""
     settings = get_settings()
@@ -257,17 +301,87 @@ def summarize(
     if not filing_ids and not pending:
         typer.echo("error: give filing ids, or use --pending", err=True)
         raise typer.Exit(2)
-    asyncio.run(_run_summarize(settings, filing_ids or [], again=again))
+    if plan:
+        asyncio.run(_plan_summaries(settings, filing_ids or []))
+        return
+    asyncio.run(_run_summarize(settings, filing_ids or [], again=again, reverify=reverify))
 
 
-async def _run_summarize(settings: Settings, filing_ids: list[int], *, again: bool) -> None:
+async def _plan_summaries(settings: Settings, filing_ids: list[int]) -> None:
+    """`summarize --plan`: today's budget per model, and what each filing would use."""
+    engine = create_engine(settings.database_url)
+    try:
+        await init_db(engine)
+        repo = Repository(make_sessionmaker(engine))
+        service = build_summarize_service(settings, repo, require_key=False)  # no API calls
+        if filing_ids:
+            filings = [f for f in [await repo.get_filing(i) for i in filing_ids] if f]
+        else:
+            filings = await repo.list_filings(
+                status=FilingStatus.EXTRACTED, oldest_first=True, limit=10_000
+            )
+        new = [f for f in filings if f.status is FilingStatus.EXTRACTED]
+        redo = [f for f in filings if f.status is FilingStatus.SUMMARIZED]
+        if not filing_ids:  # what `watch` would also upgrade (written by another model)
+            redo_ids = await repo.list_summaries_not_written_by(settings.gemini_model)
+            redo_ids += [u.filing_id for u in await repo.list_due_summary_upgrades(utcnow())]
+            redo = [f for f in [await repo.get_filing(i) for i in sorted(set(redo_ids))] if f]
+        _print_budget(await service.budget_status())
+        plans = await service.plan(new, upgrades=redo)  # new ones first, as the worker does
+        new_plans = [p for p in plans if not p.upgrade]
+        upgrade_plans = [p for p in plans if p.upgrade]
+        typer.echo(f"\nNew summaries ({len(new_plans)}):")
+        _print_plans(new_plans)
+        typer.echo(f"\nUpgrades to {settings.gemini_model} ({len(upgrade_plans)}):")
+        _print_plans(upgrade_plans)
+        typer.echo("\n(no API call was made)")
+    finally:
+        await engine.dispose()
+
+
+def _print_budget(budgets: list[LLMBudgetStatus]) -> None:
+    if not budgets:
+        typer.echo("No request budget configured.")
+        return
+    first = budgets[0]
+    typer.echo(
+        f"Quota day {first.quota_day} (US Pacific), resets at {format_ist(first.resets_at)}; "
+        f"{first.reserve} requests per model kept for retries."
+    )
+    for status in budgets:
+        typer.echo(
+            f"  {status.model:24} {status.used:>3}/{status.limit} used "
+            f"({status.failed} failed), {status.plannable} plannable"
+        )
+
+
+def _print_plans(plans: list[SummaryPlan]) -> None:
+    if not plans:
+        typer.echo("  (none)")
+    for item in plans:
+        where = (
+            f"-> {item.model}"
+            if item.model
+            else f"-> postponed, resumes after {format_ist(item.resumes_at)}"
+            if item.resumes_at
+            else "-> postponed"
+        )
+        typer.echo(
+            f"  #{item.filing_id:<5} {item.company[:30]:30} {item.quarter or '-':8} "
+            f"{item.chunks} chunk(s), {item.calls} calls {where}"
+        )
+
+
+async def _run_summarize(
+    settings: Settings, filing_ids: list[int], *, again: bool, reverify: bool = False
+) -> None:
     settings.ensure_dirs()
     engine = create_engine(settings.database_url)
     try:
         await init_db(engine)
         repo = Repository(make_sessionmaker(engine))
         try:
-            service = build_summarize_service(settings, repo)
+            service = build_summarize_service(settings, repo, require_key=not reverify)
         except MissingApiKeyError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from exc
@@ -278,6 +392,9 @@ async def _run_summarize(settings: Settings, filing_ids: list[int], *, again: bo
                 if filing is None:
                     typer.echo(f"error: no filing #{filing_id}", err=True)
                     raise typer.Exit(2)
+                if reverify:
+                    await service.reverify(filing, report)
+                    continue
                 await service.summarize(filing, report, again=again)
                 if report.api_unavailable:
                     break  # the others would hit the same outage
@@ -285,6 +402,11 @@ async def _run_summarize(settings: Settings, filing_ids: list[int], *, again: bo
             report = await service.run()
         for summary in report.summarized:
             _print_summary(summary)
+        for filing_id, resumes_at in report.postponed.items():
+            typer.echo(
+                f"postponed: #{filing_id}, daily LLM budget exhausted, resumes after "
+                f"{format_ist(resumes_at)} (see summarize --plan)"
+            )
         for failure in report.failures:
             typer.echo(f"failure: {failure}")
     finally:

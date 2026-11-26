@@ -68,12 +68,15 @@ def test_illegal_transitions_raise(current: FilingStatus, new: FilingStatus) -> 
     "terminal",
     [
         FilingStatus.SKIPPED,
-        FilingStatus.AUDIO_ONLY,
         FilingStatus.SUPERSEDED,
     ],
 )
 def test_terminal_statuses_have_no_way_out(terminal: FilingStatus) -> None:
     assert ALLOWED_TRANSITIONS[terminal] == frozenset()
+
+
+def test_audio_only_can_only_be_linked_to_its_transcript() -> None:
+    assert ALLOWED_TRANSITIONS[FilingStatus.AUDIO_ONLY] == frozenset({FilingStatus.SUPERSEDED})
 
 
 def test_every_active_status_can_be_classified_or_failed() -> None:

@@ -6,10 +6,13 @@ the "within N days" dedup window) is computed on the Asia/Kolkata calendar. Exam
 quarter and could make two same-day filings look a day apart.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
+# Gemini's free-tier daily quotas reset at midnight US Pacific time: 13:30 IST in winter (PST),
+# 12:30 IST in summer (PDT). A real zone, not a fixed offset, so daylight saving is right.
+PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
 def to_ist(moment: datetime) -> datetime:
@@ -69,3 +72,37 @@ def last_completed_quarter(day: date) -> tuple[int, int]:
     first_month_of_quarter = (day.month - 1) // 3 * 3 + 1
     previous_quarter_end = date(day.year, first_month_of_quarter, 1) - timedelta(days=1)
     return fiscal_year(previous_quarter_end), fiscal_quarter(previous_quarter_end)
+
+
+def results_season_start(day: date, quarters: int) -> date:
+    """First day of the window holding the last `quarters` results seasons before `day`.
+
+    A quarter's earnings calls happen in the 1-2 months after it ends, i.e. early in the next
+    calendar quarter. So the latest season started on the first day of `day`'s own calendar
+    quarter, and each earlier one a quarter before that: on 26 Nov 2026, 1 quarter -> 1 Oct 2026
+    (Q2 FY27 calls), 4 quarters -> 1 Jan 2026 (Q3 FY26 .. Q2 FY27 calls).
+    """
+    if quarters < 1:
+        raise ValueError(f"quarters must be at least 1, got {quarters}")
+    months_back = 3 * (quarters - 1)
+    first_month = (day.month - 1) // 3 * 3 + 1  # 1, 4, 7 or 10
+    month_index = day.year * 12 + (first_month - 1) - months_back
+    return date(month_index // 12, month_index % 12 + 1, 1)
+
+
+def quota_day(moment: datetime) -> date:
+    """The Gemini quota day an instant belongs to: its calendar date in US Pacific time."""
+    if moment.tzinfo is None:
+        raise ValueError("naive datetime; pass a timezone-aware value")
+    return moment.astimezone(PACIFIC).date()
+
+
+def next_quota_reset(moment: datetime) -> datetime:
+    """When the quota day of `moment` ends (the next midnight US Pacific), in UTC."""
+    tomorrow = quota_day(moment) + timedelta(days=1)
+    return datetime(tomorrow.year, tomorrow.month, tomorrow.day, tzinfo=PACIFIC).astimezone(UTC)
+
+
+def format_ist(moment: datetime) -> str:
+    """'13:30 IST on 28 Nov 2026', for messages people read."""
+    return to_ist(moment).strftime("%H:%M IST on %d %b %Y")

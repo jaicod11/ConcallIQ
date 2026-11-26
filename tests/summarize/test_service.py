@@ -2,22 +2,36 @@
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from concalliq.models import Company, Document, Exchange, Filing, FilingStatus
+from concalliq.models import (
+    CallSession,
+    Company,
+    ConcallSummary,
+    Document,
+    Exchange,
+    Filing,
+    FilingStatus,
+    SpeakerRole,
+    Turn,
+)
 from concalliq.storage import Repository
+from concalliq.summarize.budget import CallBudget
 from concalliq.summarize.llm import FakeLLMClient, LLMRequest, LLMUnavailableError, ResponseCache
 from concalliq.summarize.prompts import MAP_SYSTEM, PROMPT_VERSION
 from concalliq.summarize.service import SummarizeReport, SummarizeService
-from tests.factories import make_discovered_filing
+from tests.factories import make_discovered_filing, make_transcript
 from tests.summarize.gemini_stub import (
     LITE,
     PRIMARY,
+    Clock,
     ModelsByName,
     gemini_client,
     overloaded,
+    quota_error,
     response,
 )
 from tests.summarize.sample_call import call_transcript, ev, map_answer, reduce_answer
@@ -254,7 +268,7 @@ async def test_all_models_down_leaves_the_filing_extracted_with_a_clear_reason(
     assert (after.status, after.attempts) == (FilingStatus.EXTRACTED, 0)  # not FAILED
     assert after.status_reason == (
         "summary postponed, will retry: map: all Gemini models unavailable "
-        f"({PRIMARY}: 503, {LITE}: 503)"
+        f"({PRIMARY}: 503; {LITE}: 503)"
     )
 
     # The next run, once Gemini answers again, summarises it and replaces the note.
@@ -400,3 +414,234 @@ async def test_again_resummarises_and_replaces_a_fallback_summary(
     after = await repo.get_filing(filing.id)
     assert after is not None and after.status is FilingStatus.SUMMARIZED
     assert after.status_reason == f"summarised by {PRIMARY}"
+
+
+# ---------------------------------------------------------------------- upgrades to the primary
+
+QUOTA_RESET = timedelta(seconds=65256)  # what Gemini said on 2026-11-26: ~18 h
+
+
+async def test_quota_fallback_queues_an_upgrade_for_when_the_quota_resets(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    clock = Clock()
+    sdk = ModelsByName({PRIMARY: quota_error("65256s"), LITE: gemini_answers})
+    llm = gemini_client(sdk, fallbacks=[LITE], clock=clock)
+
+    await service(repo, data_dir, llm, now=clock).run()
+
+    upgrade = await repo.get_summary_upgrade(filing.id)
+    assert upgrade is not None
+    assert upgrade.due_at == clock.now + QUOTA_RESET
+    assert upgrade.reason == (
+        f"written by {LITE} ({PRIMARY}: 429 daily quota spent, retry in 18.1 h)"
+    )
+    assert sdk.models_called().count(PRIMARY) == 1  # later calls skipped the spent model
+
+
+async def test_503_fallback_queues_an_upgrade_after_the_configured_wait(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    clock = Clock()
+    sdk = ModelsByName({PRIMARY: overloaded(), LITE: gemini_answers})
+    llm = gemini_client(sdk, fallbacks=[LITE], max_attempts=1, clock=clock)
+
+    await service(repo, data_dir, llm, now=clock, upgrade_retry_minutes=30).run()
+
+    upgrade = await repo.get_summary_upgrade(filing.id)
+    assert upgrade is not None and upgrade.due_at == clock.now + timedelta(minutes=30)
+
+
+async def test_upgrade_waits_while_the_primary_is_out_then_replaces_the_summary(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    clock = Clock()
+    sdk = ModelsByName({PRIMARY: quota_error("65256s"), LITE: gemini_answers})
+    llm = gemini_client(sdk, fallbacks=[LITE], clock=clock)
+    summarizer = service(repo, data_dir, llm, now=clock)
+    await summarizer.run()
+    lite_calls = sdk.models_called().count(LITE)
+
+    # Too early: the primary is still out. No request at all, the old summary stays.
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+    early = SummarizeReport()
+    await summarizer.upgrade(summarized, early)
+    assert early.summarized == [] and early.api_unavailable
+    assert sdk.models_called().count(LITE) == lite_calls  # never fell back again
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and stored.meta.models_used == [LITE]
+    upgrade = await repo.get_summary_upgrade(filing.id)
+    assert upgrade is not None and upgrade.due_at == clock.now + QUOTA_RESET
+
+    # After the reset the primary answers: the summary is replaced, the upgrade done.
+    clock.advance(seconds=QUOTA_RESET.total_seconds() + 1)
+    sdk.behaviour[PRIMARY] = gemini_answers
+    report = SummarizeReport()
+    await summarizer.upgrade(summarized, report)
+
+    [upgraded] = report.summarized
+    assert upgraded.meta.models_used == [PRIMARY]
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and stored.meta.models_used == [PRIMARY]
+    assert await repo.get_summary_upgrade(filing.id) is None
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status_reason == f"summarised by {PRIMARY}"
+
+
+async def test_reverify_starts_from_the_draft_without_any_llm_call(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    await service(repo, data_dir, FakeLLMClient(answers)).run()
+    draft_path = data_dir / "summaries" / "INFY" / "FY27-Q2.draft.json"
+    draft = ConcallSummary.model_validate_json(draft_path.read_text())
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and len(stored.key_metrics) == 2
+    # An older verifier wrongly dropped EBITDA margin, and wrongly kept a bad revenue figure:
+    bad = draft.key_metrics[0].model_copy(update={"value": "₹9,999 crore"})
+    draft_path.write_text(
+        draft.model_copy(update={"key_metrics": [bad, draft.key_metrics[1]]}).model_dump_json()
+    )
+    await repo.save_summary(stored.model_copy(update={"key_metrics": [bad]}), "old markdown")
+
+    no_llm = FakeLLMClient(queue={})  # any LLM call would fail the test
+    summarizer = service(repo, data_dir, no_llm)
+    first, second = SummarizeReport(), SummarizeReport()
+    await summarizer.reverify(filing, first)
+    await summarizer.reverify(filing, second)  # repeatable: same input, same answer
+
+    assert no_llm.requests == []
+    for report in (first, second):
+        [rechecked] = report.summarized
+        assert [m.metric for m in rechecked.key_metrics] == ["EBITDA margin"]  # back again
+        dropped = rechecked.meta.verification.dropped_items
+        assert "9999 not in its evidence quotes" in dropped[0].reason
+    markdown = await repo.get_summary_markdown(filing.id)
+    assert markdown is not None and markdown != "old markdown"
+
+
+async def test_map_prompt_carries_the_sector_checklist(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    await extracted_filing(repo, company)  # Infosys: IT Services
+    llm = FakeLLMClient(answers)
+    await service(repo, data_dir, llm).run()
+    prompt = llm.calls("map")[0].prompt
+    assert "Sector: IT Services" in prompt
+    assert "attrition, utilisation, guidance" in prompt
+    assert "extract each ONLY if this part states it" in prompt
+
+
+async def test_guidance_revision_from_the_media_call_is_kept(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    """Infosys Q2 FY27: the old range (1.5% to 3%) was only said in the media call."""
+    old = "So if you look at our guidance, our last guidance was 1.5% to 3%."
+    new = "Our revenue growth guidance is 1% to 2% YoY in constant currency terms."
+    media = Turn(
+        speaker="Jayesh Sanghrajka",
+        role=SpeakerRole.MANAGEMENT,
+        text=old,
+        session=CallSession.MEDIA_CALL,
+    )
+    earnings = Turn(
+        speaker="Salil Parekh",
+        role=SpeakerRole.MANAGEMENT,
+        text=new,
+        session=CallSession.EARNINGS_CALL,
+    )
+    filing = await extracted_filing(repo, company)
+    text = f"Jayesh Sanghrajka: {old}\n\nSalil Parekh: {new}"
+    await repo.save_transcript(
+        make_transcript(filing.id, turns=[media, earnings], text=text, char_count=len(text)),
+        text_path="text/INFY/FY27-Q2.txt",
+    )
+    revision = {
+        "id": "g1",
+        "text": "FY27 revenue growth guidance revised from 1.5% to 3% to 1% to 2%.",
+        "evidence": [ev(old, "Jayesh Sanghrajka"), ev(new, "Salil Parekh")],
+    }
+
+    def answer(request: LLMRequest) -> str:
+        if request.step == "map":
+            return json.dumps({"guidance": [revision]})
+        return json.dumps({"guidance": [revision], "tone": {"label": "cautious", "score": -0.2}})
+
+    llm = FakeLLMClient(answer)
+    report = await service(repo, data_dir, llm).run()
+
+    assert '"session": "media_call"' in llm.calls("reduce")[0].prompt  # candidates reach reduce
+    [summary] = report.summarized
+    [guidance] = summary.guidance
+    assert "1.5% to 3% to 1% to 2%" in guidance.text and guidance.flags == []
+
+
+async def test_invalid_json_on_a_rerun_keeps_the_old_summary(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    await service(repo, data_dir, FakeLLMClient(answers)).run()
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+
+    report = SummarizeReport()
+    broken = FakeLLMClient(lambda request: "not json", model="broken-model")  # no cache hits
+    await service(repo, data_dir, broken).summarize(summarized, report, again=True)
+
+    assert "invalid JSON twice" in report.failures[0]
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED  # not FAILED
+    assert await repo.get_summary(filing.id) is not None
+
+
+# ---------------------------------------------------------------------- the daily budget
+
+
+async def test_plan_shows_the_queue_without_calling_the_api(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    clock = Clock(datetime(2026, 11, 26, 13, 30, tzinfo=UTC))
+    budget = CallBudget(repo, daily_limit=5, limits={LITE: 3}, reserve=1, now=clock)
+    llm = FakeLLMClient(answers, model=PRIMARY, fallback_models=[LITE])
+    summarizer = service(repo, data_dir, llm, budget=budget, now=clock)
+    new = [await extracted_filing(repo, company, tag) for tag in ("a", "b", "c")]
+    redo = await extracted_filing(repo, company, "d")  # stands in for a summary to upgrade
+
+    plans = await summarizer.plan(new, upgrades=[redo])
+
+    assert llm.requests == []
+    assert [(p.filing_id, p.calls, p.model, p.upgrade) for p in plans] == [
+        (new[0].id, 2, PRIMARY, False),
+        (new[1].id, 2, PRIMARY, False),
+        (new[2].id, 2, LITE, False),  # the primary has 0 plannable left
+        (redo.id, 2, None, True),  # an upgrade may only use the primary: wait for the reset
+    ]
+    assert plans[3].resumes_at == datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+
+
+async def test_upgrade_without_primary_budget_waits_for_the_reset_without_a_request(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    clock = Clock(datetime(2026, 11, 26, 13, 30, tzinfo=UTC))
+    budget = CallBudget(repo, daily_limit=20, reserve=2, now=clock)
+    for _ in range(19):
+        await budget.record(PRIMARY, ok=True)  # 1 left, less than the reserve + 2 calls
+    filing = await extracted_filing(repo, company)
+    await service(repo, data_dir, FakeLLMClient(answers)).run()  # summarised (by another model)
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+    sdk = ModelsByName({PRIMARY: gemini_answers})
+    llm = gemini_client(sdk, clock=clock, budget=budget)
+
+    report = SummarizeReport()
+    await service(repo, data_dir, llm, budget=budget, now=clock).upgrade(summarized, report)
+
+    assert sdk.calls == [] and report.summarized == []
+    assert report.postponed == {filing.id: datetime(2026, 11, 27, 8, 0, tzinfo=UTC)}
+    upgrade = await repo.get_summary_upgrade(filing.id)
+    assert upgrade is not None and upgrade.due_at == datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+    assert "daily LLM budget exhausted" in upgrade.reason

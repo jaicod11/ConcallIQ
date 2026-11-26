@@ -7,9 +7,11 @@ callers can never trip over that, and stages stay independent of SQLAlchemy.
 Each public method runs in its own short transaction.
 """
 
-from datetime import datetime
+from collections.abc import Collection
+from datetime import date, datetime
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from concalliq.logging import get_logger
@@ -27,6 +29,8 @@ from concalliq.models import (
     FilingSource,
     FilingStatus,
     InvalidTransitionError,
+    LLMUsage,
+    SummaryUpgrade,
     check_transition,
     initial_status,
     utcnow,
@@ -35,7 +39,9 @@ from concalliq.storage.tables import (
     CompanyRow,
     DocumentRow,
     FilingRow,
+    LLMUsageRow,
     SummaryRow,
+    SummaryUpgradeRow,
     TranscriptRow,
 )
 
@@ -72,6 +78,7 @@ def _source(row: FilingRow, *, is_canonical: bool) -> FilingSource:
         announced_at=row.announced_at,
         status=row.status,
         is_canonical=is_canonical,
+        classification=row.classification,
     )
 
 
@@ -149,6 +156,7 @@ class Repository:
         self,
         *,
         status: FilingStatus | None = None,
+        statuses: Collection[FilingStatus] | None = None,
         company_id: int | None = None,
         announced_since: datetime | None = None,
         oldest_first: bool = False,
@@ -162,6 +170,8 @@ class Repository:
         query = select(FilingRow).order_by(*order)
         if status is not None:
             query = query.where(FilingRow.status == status)
+        if statuses is not None:
+            query = query.where(FilingRow.status.in_(list(statuses)))
         if company_id is not None:
             query = query.where(FilingRow.company_id == company_id)
         if announced_since is not None:
@@ -501,3 +511,89 @@ class Repository:
             return await session.scalar(
                 select(SummaryRow.markdown).where(SummaryRow.filing_id == filing_id)
             )
+
+    async def list_summaries_not_written_by(self, model: str) -> list[int]:
+        """Filing ids of summaries whose configured model was a different one (e.g. made while
+        another model was the primary): candidates for an upgrade to `model`."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(SummaryRow.filing_id).where(SummaryRow.model != model)
+            )
+            return list(rows)
+
+    # ------------------------------------------------------------------ summary upgrades
+
+    async def schedule_summary_upgrade(
+        self, filing_id: int, *, due_at: datetime, reason: str
+    ) -> None:
+        """Queue (or re-time) the upgrade of a filing's summary to the primary model."""
+        async with self._sessionmaker.begin() as session:
+            row = await session.scalar(
+                select(SummaryUpgradeRow).where(SummaryUpgradeRow.filing_id == filing_id)
+            )
+            if row is None:
+                row = SummaryUpgradeRow(filing_id=filing_id)
+                session.add(row)
+            row.due_at = due_at
+            row.reason = reason[:MAX_ERROR_LENGTH]
+
+    async def clear_summary_upgrade(self, filing_id: int) -> None:
+        async with self._sessionmaker.begin() as session:
+            await session.execute(
+                delete(SummaryUpgradeRow).where(SummaryUpgradeRow.filing_id == filing_id)
+            )
+
+    async def get_summary_upgrade(self, filing_id: int) -> SummaryUpgrade | None:
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                select(SummaryUpgradeRow).where(SummaryUpgradeRow.filing_id == filing_id)
+            )
+            return SummaryUpgrade.model_validate(row) if row else None
+
+    async def list_due_summary_upgrades(self, now: datetime) -> list[SummaryUpgrade]:
+        """Upgrades whose time has come, earliest first."""
+        query = (
+            select(SummaryUpgradeRow)
+            .where(SummaryUpgradeRow.due_at <= now)
+            .order_by(SummaryUpgradeRow.due_at.asc(), SummaryUpgradeRow.id.asc())
+        )
+        async with self._sessionmaker() as session:
+            return [SummaryUpgrade.model_validate(row) for row in await session.scalars(query)]
+
+    # ------------------------------------------------------------------ LLM request budget
+
+    async def record_llm_call(self, model: str, quota_day: date, *, ok: bool) -> None:
+        """Count one request sent to `model` on that quota day (successful or not).
+
+        One atomic INSERT ... ON CONFLICT DO UPDATE, so two workers counting at the same time
+        can't lose a request."""
+        column = "ok_calls" if ok else "failed_calls"
+        statement = sqlite_insert(LLMUsageRow).values(
+            model=model, quota_day=quota_day, ok_calls=int(ok), failed_calls=int(not ok)
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=["model", "quota_day"],
+            set_={column: getattr(LLMUsageRow, column) + 1},
+        )
+        async with self._sessionmaker.begin() as session:
+            await session.execute(statement)
+
+    async def mark_llm_quota_exhausted(self, model: str, quota_day: date) -> None:
+        """Gemini said this model's daily quota is spent: remember it until the quota day ends
+        (it may count requests we didn't make, e.g. from another machine on the same key)."""
+        statement = sqlite_insert(LLMUsageRow).values(
+            model=model, quota_day=quota_day, ok_calls=0, failed_calls=0, exhausted=True
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=["model", "quota_day"], set_={"exhausted": True}
+        )
+        async with self._sessionmaker.begin() as session:
+            await session.execute(statement)
+
+    async def get_llm_usage(self, quota_day: date) -> dict[str, LLMUsage]:
+        """model -> usage on that quota day (models not used that day are missing)."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(LLMUsageRow).where(LLMUsageRow.quota_day == quota_day)
+            )
+            return {row.model: LLMUsage.model_validate(row) for row in rows}

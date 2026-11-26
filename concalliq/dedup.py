@@ -16,14 +16,19 @@ are applied in the pipeline:
     (d) same exchange (so different bytes)    -> the NEWER upload supersedes the older one:
         the older becomes SUPERSEDED and the newer becomes canonical (it gets summarised).
     Different quarters are independent transcripts and are both kept.
+  After extraction (pipeline):
+    (e) an AUDIO_ONLY announcement of the same company, made between the call date (or
+        `window_days` before the transcript, if the call date is unknown) and the transcript,
+        is the recording of that call -> SUPERSEDED by the transcript.
 """
 
 from collections.abc import Iterable, Sequence
+from datetime import date, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
 from concalliq.models import Classification, Filing
-from concalliq.timeutils import ist_days_apart
+from concalliq.timeutils import ist_date, ist_days_apart
 
 # ---------------------------------------------------------------------- (a) before download
 
@@ -118,3 +123,36 @@ def decide_by_quarter(
 def _is_newer(filing: Filing, other: Filing) -> bool:
     """Later announcement wins; same timestamp -> the later row id (stored later) wins."""
     return (filing.announced_at, filing.id) > (other.announced_at, other.id)
+
+
+# ---------------------------------------------------------------------- (e) audio recordings
+
+
+def find_audio_recordings(
+    transcript: Filing,
+    call_date: date | None,
+    audio_only: Iterable[Filing],
+    window_days: int,
+) -> list[tuple[Filing, str]]:
+    """The AUDIO_ONLY announcements that are recordings of this transcript's call, with why.
+
+    A recording link is posted on the day of the call or soon after, and the transcript a few
+    days later. So: same company, announced on or after the call date (IST calendar) and not
+    after the transcript; never more than `window_days` before the transcript.
+    """
+    transcript_day = ist_date(transcript.announced_at)
+    earliest = transcript_day - timedelta(days=window_days)
+    if call_date is not None:
+        earliest = max(earliest, call_date)
+    matches = []
+    for audio in audio_only:
+        audio_day = ist_date(audio.announced_at)
+        if audio.id == transcript.id or audio.company_id != transcript.company_id:
+            continue
+        if earliest <= audio_day <= transcript_day:
+            reason = (
+                f"audio recording of the call (announced {audio_day:%d %b %Y}); the transcript "
+                f"was filed on {transcript_day:%d %b %Y} as filing {transcript.id}"
+            )
+            matches.append((audio, reason))
+    return matches

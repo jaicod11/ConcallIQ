@@ -71,6 +71,11 @@ _NOT_NAMES = {
 }  # fmt: skip
 _HONORIFIC = re.compile(r"^(?:mr|ms|mrs|dr|shri|smt|prof)\.?\s+", re.I)
 _COLON_LABEL = re.compile(r"^(?P<label>[^:]{1,80}?)\s*:\s*(?P<rest>.*)$", re.S)
+# ICICI Bank writes a heading instead of a label: "Mr. Bakhshi's opening remarks:".
+_REMARKS_HEADING = re.compile(
+    r"^(?P<name>[^:]{1,60}?)['’]s\s+(?:opening\s+|closing\s+|concluding\s+)?remarks\s*:?\s*$",
+    re.I,
+)
 _NAME_WITH_ORG = [
     re.compile(r"^(?P<name>.+?)\s*\((?P<org>[^)]+)\)$"),  # Name (Firm)
     re.compile(r"^(?P<name>.+?)\s+[–—-]\s+(?P<org>.+)$"),  # Name – Firm
@@ -282,6 +287,15 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
     after_lists = list_ranges[0].stop if list_ranges else 0
     candidates = [None if i in in_list else _label_at_start(p) for i, p in enumerate(paragraphs)]
     repeated = Counter(c[0].key for c in candidates if c is not None)
+    # "<Name>'s opening remarks:" headings: an explicit speaker change, as strong as a label.
+    headings: set[int] = set()
+    for index, paragraph in enumerate(paragraphs):
+        match = None if index in in_list else _REMARKS_HEADING.match(paragraph)
+        if match:
+            label = _resolve_short_name(match["name"], participants, candidates, paragraphs)
+            if label is not None:
+                candidates[index] = (label, "")
+                headings.add(index)
     announced = _announced_questioners(paragraphs)
     # How often each name appears in the text at all; more often than it is used as a label
     # means someone else mentioned it ("I now hand over to Ms. Anita Rao").
@@ -292,6 +306,8 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
         if candidate is None:
             return False
         label = candidate[0]
+        if index in headings:
+            return True
         if _is_company(label, company_name):
             return False  # "ICICI Bank Limited" on a title page is not a speaker
         if _role_word(label) or _find_participant(label, participants):
@@ -311,7 +327,11 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
             i
             for i in range(after_lists, len(paragraphs))
             if candidates[i] is not None
-            and (_role_word(candidates[i][0]) or _find_participant(candidates[i][0], participants))
+            and (
+                i in headings
+                or _role_word(candidates[i][0])
+                or _find_participant(candidates[i][0], participants)
+            )
         ),
         None,
     )
@@ -365,6 +385,35 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
         turns=turns,
         participants=participants,
     )
+
+
+def _resolve_short_name(
+    raw: str,
+    participants: list[Participant],
+    candidates: list[tuple[Label, str] | None],
+    paragraphs: list[str],
+) -> Label | None:
+    """The full name behind a heading's short one ("Mr. Bakhshi" -> "Sandeep Bakhshi"): from the
+    participants list, else another speaker label ("Anindya Banerjee:"), else a mention in the
+    text ("I now hand the conference over to Mr. Sandeep Bakhshi"), else the short name."""
+    short = parse_label(raw)
+    if short is None:
+        return None
+    words = set(short.key.split())
+    for participant in participants:
+        if words <= set(normalise_name(participant.name).split()):
+            return parse_label(participant.name) or short
+    for candidate in candidates:
+        if candidate is not None and words < set(candidate[0].key.split()):
+            return candidate[0]
+    # A capitalised name of 2-3 words that contains the short name.
+    name = re.escape(short.speaker)
+    mention = re.compile(rf"\b((?:[A-Z][a-z]+\s+){{1,2}}{name}|{name}(?:\s+[A-Z][a-z]+){{1,2}})\b")
+    for paragraph in paragraphs:
+        match = mention.search(paragraph)
+        if match:
+            return parse_label(match.group(1)) or short
+    return short
 
 
 def _announced_questioners(paragraphs: list[str]) -> dict[str, str | None]:

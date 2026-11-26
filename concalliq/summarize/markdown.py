@@ -1,7 +1,8 @@
 """Render a verified ConcallSummary as analyst-friendly Markdown.
 
 Only the verified JSON is rendered, so the Markdown can never contain an item that failed the
-grounding check. Every item shows its evidence quote, so a reader can check it.
+grounding check. Every item shows its evidence quote, so a reader can check it. Items the check
+kept but flagged (e.g. a term its quote doesn't use) carry a ⚠ marker with the reason.
 """
 
 from concalliq.models import (
@@ -44,10 +45,18 @@ def _title(summary: ConcallSummary) -> str:
     return f"# {summary.company} — {quarter} earnings call\n\n" + " · ".join(f for f in facts if f)
 
 
+FLAG_MARKER = "⚠"
+
+
+def _flag(flags: list[str]) -> str:
+    """' ⚠ *(check: reason; reason)*' after a flagged item; nothing for a clean one."""
+    return f" {FLAG_MARKER} *(check: {'; '.join(flags)})*" if flags else ""
+
+
 def _tldr(summary: ConcallSummary) -> str:
     if not summary.tldr:
         return ""
-    return "## TL;DR\n\n" + "\n".join(f"- {line.text}" for line in summary.tldr)
+    return "## TL;DR\n\n" + "\n".join(f"- {line.text}{_flag(line.flags)}" for line in summary.tldr)
 
 
 def _quotes(evidence: list[Evidence], indent: str = "  ") -> str:
@@ -61,14 +70,16 @@ def _quotes(evidence: list[Evidence], indent: str = "  ") -> str:
 def _points(title: str, points: list[SummaryPoint]) -> str:
     if not points:
         return ""
-    body = "\n".join(f"- {p.text}\n{_quotes(p.evidence)}" for p in points)
+    body = "\n".join(f"- {p.text}{_flag(p.flags)}\n{_quotes(p.evidence)}" for p in points)
     return f"## {title}\n\n{body}"
 
 
 def _segments(segments: list[SegmentNote]) -> str:
     if not segments:
         return ""
-    body = "\n".join(f"- **{s.segment}:** {s.notes}\n{_quotes(s.evidence)}" for s in segments)
+    body = "\n".join(
+        f"- **{s.segment}:** {s.notes}{_flag(s.flags)}\n{_quotes(s.evidence)}" for s in segments
+    )
     return f"## Segment performance\n\n{body}"
 
 
@@ -77,11 +88,14 @@ def _metrics(metrics: list[KeyMetric]) -> str:
         return ""
     rows = ["| Metric | Value | Period | Context |", "|---|---|---|---|"]
     for m in metrics:
+        marker = f" {FLAG_MARKER}" if m.flags else ""
         rows.append(
-            f"| {_cell(m.metric)} | {_cell(_value(m))} | {_cell(m.period) or '—'} | "
+            f"| {_cell(m.metric)}{marker} | {_cell(_value(m))} | {_cell(m.period) or '—'} | "
             f"{_cell(m.context) or '—'} |"
         )
-    evidence = "\n".join(f"- **{m.metric}**\n{_quotes(m.evidence)}" for m in metrics)
+    evidence = "\n".join(
+        f"- **{m.metric}**{_flag(m.flags)}\n{_quotes(m.evidence)}" for m in metrics
+    )
     return (
         "## Key metrics\n\n"
         + "\n".join(rows)
@@ -99,7 +113,7 @@ def _qa(items: list[NotableQA]) -> str:
         where = " (media call)" if item.session is CallSession.MEDIA_CALL else ""
         asker = f" — {item.asked_by}{where}" if item.asked_by else where
         blocks.append(
-            f"**Q{asker}:** {item.question}\n\n**A:** {item.answer}\n\n"
+            f"**Q{asker}:** {item.question}\n\n**A:** {item.answer}{_flag(item.flags)}\n\n"
             + _quotes(item.evidence, indent="")
         )
     return "## Notable Q&A\n\n" + "\n\n---\n\n".join(blocks)
@@ -134,7 +148,8 @@ def _footer(summary: ConcallSummary) -> str:
         f"{meta.chunk_count} chunks, {_calls(summary)}). Every item is backed by a "
         "verbatim quote that a program checked against the transcript; items that could not be "
         f"verified were removed ({check.kept} kept, {check.dropped} dropped, {check.flagged} "
-        "flagged). Check important figures against the source filing.*"
+        f"flagged; {FLAG_MARKER} marks an item only partly backed by its quote). Check "
+        "important figures against the source filing.*"
     )
 
 

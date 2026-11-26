@@ -5,13 +5,19 @@ model name (for fallback-chain tests). Both record every call.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 from google.genai import errors
 
-from concalliq.summarize.llm import GeminiClient
+from concalliq.summarize.budget import CallBudget
+from concalliq.summarize.llm import GeminiClient, LLMRequest
 from tests.factories import FakeSleep
+
+REQUEST = LLMRequest(
+    step="map", system="rules", prompt="the chunk", schema={"type": "object"}, thinking_level="low"
+)
 
 PRIMARY = "gemini-3.8-flash"
 FALLBACK = "gemini-3.7-flash"
@@ -78,12 +84,27 @@ class ModelsByName(FakeModels):
         return outcome(config)
 
 
+class Clock:
+    """A settable 'now' for GeminiClient (quota reset times)."""
+
+    def __init__(self, now: datetime = datetime(2026, 11, 26, 13, 30, tzinfo=UTC)) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **delta: float) -> None:
+        self.now += timedelta(**delta)
+
+
 def gemini_client(
     models: FakeModels,
     *,
     fallbacks: list[str] | None = None,
     sleep: FakeSleep | None = None,
     max_attempts: int = 3,
+    clock: Clock | None = None,
+    budget: CallBudget | None = None,
 ) -> GeminiClient:
     return GeminiClient(
         api_key="unused",
@@ -94,4 +115,6 @@ def gemini_client(
         fallback_models=fallbacks or [],
         sdk_client=SimpleNamespace(aio=SimpleNamespace(models=models)),
         sleep=sleep or FakeSleep(),
+        now=clock or Clock(),
+        budget=budget,
     )
