@@ -43,7 +43,7 @@ DEFAULT_KEY_TERMS = (
     "TCV|total contract value|deal value",
     "attrition",
     "utilisation|utilization",
-    "headcount",
+    "headcount|workforce|employees",
     "constant currency|CC",
     "R&D|research and development",
 )

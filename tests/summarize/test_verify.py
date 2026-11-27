@@ -178,6 +178,10 @@ def test_number_format_variants_match(value: str) -> None:
         ("100MW plant, 15G", {Decimal("100")}),
         ("as of Mar ’27", {Decimal("2027")}),
         ("FY'27 and Q2'27 stay labels", {Decimal("27")}),  # not months: left alone
+        ("sales were at INR1,61,000 million", {Decimal("161000")}),  # Sun Pharma's style
+        ("USD455 million and INR19,885 million", {Decimal("455"), Decimal("19885")}),
+        ("INR2.6 lakh crores, an INR26 dividend", {Decimal("2.6"), Decimal("26")}),
+        ("FINR1 and Q2FY27", set()),  # no currency code inside a word; labels stay labels
     ],
 )
 def test_numbers_in(text: str, expected: set) -> None:

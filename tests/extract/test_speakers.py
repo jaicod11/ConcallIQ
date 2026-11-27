@@ -229,6 +229,51 @@ def test_name_dash_designation_lines_as_labels() -> None:
     assert turns[2][3] == "Look, when we speak about pricing architecture, we think long term."
 
 
+def test_dash_heading_run_into_its_paragraph_still_starts_a_turn() -> None:
+    """Bharti Airtel's PDF once joined the heading and the answer into one paragraph."""
+    cfo = "Soumen Ray - Group Chief Financial Officer, Bharti Airtel Limited"
+    turns = summary(
+        [
+            "Vaidehi Sharma – Moderator",
+            "Welcome. Over to Mr. Soumen Ray.",
+            cfo,
+            "Thanks, Vaidehi. Good afternoon, everyone.",
+            "The next question comes from Mr. Aditya Bansal. Please unmute.",
+            "Aditya Bansal - Motilal Oswal",
+            "Any quantification of the ARPU from voice-only plans?",
+            f"{cfo} I won't say too much because this cohort is very small.",
+        ],
+        company="Bharti Airtel Ltd",
+    )
+    assert [speaker for speaker, *_ in turns] == [
+        "Vaidehi Sharma",
+        "Soumen Ray",
+        "Aditya Bansal",
+        "Soumen Ray",
+    ]
+    assert turns[2][3] == "Any quantification of the ARPU from voice-only plans?"
+    assert turns[3][3] == "I won't say too much because this cohort is very small."
+
+
+def test_one_word_label_counts_when_the_moderator_announced_that_name() -> None:
+    """HDFC Bank: "Chintan:" (no surname) after "the line of Chintan from Autonomous"."""
+    turns = summary(
+        [
+            "Moderator: Thank you. Next question is from the line of Chintan from Autonomous.",
+            "Chintan:",
+            "Is the industry able to make an ROE above its cost of equity?",
+            "Revenue:",
+            "Moderator: Thank you. That was the last question.",
+        ]
+    )
+    assert [(speaker, org) for speaker, _, org, _ in turns] == [
+        ("Moderator", None),
+        ("Chintan", "Autonomous"),
+        ("Moderator", None),
+    ]
+    assert turns[1][3].endswith("Revenue:")  # an unannounced single word stays text
+
+
 def test_dash_heading_is_not_a_speaker() -> None:
     """'Key Highlights – Q2 FY27' has the same shape but no evidence of being a person."""
     turns = summary(

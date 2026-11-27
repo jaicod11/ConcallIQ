@@ -114,6 +114,9 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
 - **Speaker headings:** besides "Name:" labels, "<Name>'s opening/closing remarks:" headings
   (ICICI Bank) start a turn; the short name is resolved from the participants list, other
   labels ("Anindya Banerjee:") or a mention in the text ("over to Mr. Sandeep Bakhshi").
+  A "Name – designation" heading the PDF ran into its paragraph (Airtel: "Soumen Ray - Group
+  CFO, ... I won't say") starts a turn when that exact heading stands alone elsewhere; a
+  one-word label ("Chintan:", HDFC/ICICI) counts when the moderator announced exactly that name.
 - **Logging:** structlog over stdlib logging (`concalliq/logging.py`), console or JSON lines
   (`LOG_FORMAT`). Log events as `log.info("event_name", key=value)`.
 - **CLI:** Typer, in `concalliq/__main__.py`.
@@ -160,13 +163,19 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
     flag (key-term words are left to the term check); speaker mismatch / fuzzy match -> flag;
   - TL;DR must cite kept items, its numbers in them.
   Flags are written onto the item (`flags`), shown with ⚠ + reason in the Markdown. Number
-  parsing: "Rs.60,900" is 60900; "September'26" counts as 2026; "5G" is a name, not 5. Never let
+  parsing: "Rs.60,900" is 60900; "INR1,61,000" / "USD455" (code glued on, Sun Pharma) are 161000
+  / 455; "September'26" counts as 2026; "5G" is a name, not 5. Never let
   the LLM judge its own grounding. Only canonical EXTRACTED filings are summarised.
   The unverified draft is saved as `FYxx-Qn.draft.json`; `summarize --reverify` re-runs the check
   from it (no LLM, repeatable). `--again` re-summarises SUMMARIZED filings; invalid JSON on a
-  re-run keeps the old summary. `refresh_sources()` adds a late copy to a summary's sources.
+  re-run keeps the old summary, and so does a re-run whose items were **all** dropped (never
+  replace a summary with an empty one). `refresh_sources()` adds a late copy to a summary's sources.
+  Metric/segment names stay backed by the item's *own quotes* only (no "nearby context" rule:
+  HDFC says 11.2% twice in one speech, retail CASA and retail assets ex agri).
 - **LLM rules:** temperature 0, JSON-schema structured output validated with pydantic, one retry
-  with the validation error, then FAILED. Thinking level per step (`GEMINI_MAP_THINKING_LEVEL`=low,
+  with the validation error, then FAILED. A reduce answer with every section empty (only TL;DR
+  + tone: gemini-3.6-flash under load did this twice on 27 Nov) is invalid too; a map step that
+  found nothing fails before the reduce call. Thinking level per step (`GEMINI_MAP_THINKING_LEVEL`=low,
   `GEMINI_REDUCE_THINKING_LEVEL`=medium). Client-side RPM limiter + backoff honouring Gemini's
   retryDelay. Token usage logged per call (`llm_call`) and summed in `meta.tokens`. Validated
   answers cached on disk (`data/cache/llm`, keyed by prompt version, model, step, thinking level,
@@ -182,8 +191,13 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   (just backs off). Every request counts against the free-tier daily quota, including failed 503s.
   **Upgrades:** a summary written (partly) by a fallback is queued in `summary_upgrades`
   (Repository `schedule_summary_upgrade`), due when the primary's quota resets (or
-  `SUMMARY_UPGRADE_RETRY_MINUTES` after a 503); `SummarizeService.upgrade()` redoes it with the
-  primary **only** (`allow_fallback=False`) and replaces it, or re-queues it. At `watch` startup,
+  `SUMMARY_UPGRADE_RETRY_MINUTES` after a 503); `SummarizeService.upgrade()` redoes it and
+  replaces it, or re-queues it. **Full Flash tier (27 Nov, deadline):** an upgrade may only use
+  the models ranked *above the weakest one that wrote the summary* (`_upgrade_chain`): lite ->
+  3.8-flash, else 3.6-flash; 3.6-flash -> 3.8-flash only; never a model as weak as the original
+  (a model outside the chain -> primary only). An upgrade that lands on 3.6-flash is good
+  enough for today: its upgrade to 3.8-flash is re-queued for the **next quota reset** (not
+  after 60 min). 3.6-flash summaries are still `fallback` in the API/UI. At `watch` startup,
   summaries whose `model` isn't the configured primary are queued too.
 - **Daily request budget** (`summarize/budget.py` `CallBudget`, table `llm_usage`): every
   request sent to a model (ok or failed, retries included) is counted per model and *quota day*
@@ -195,11 +209,12 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   (`chunks + 1`) and takes the first model of the chain whose `limit - used - reserve`
   (`GEMINI_BUDGET_RESERVE`, 2) fits (`choose_model`); none -> stays EXTRACTED, status_reason
   "postponed: daily LLM budget exhausted, resumes after <HH:MM IST on DD Mon YYYY>", and the
-  worker skips it (in memory) until the reset. Upgrades use the primary only and wait for the
-  reset the same way; new summaries always go before upgrades. Summaries run one at a time
-  (`SummarizeService._llm_lock`) so a plan stays valid. `plan()` / `summarize --plan` simulate
-  the queue (new first, then upgrades) without any API call. LLM clients take an explicit chain
-  `generate(request, models=[...])` (an upgrade passes `[primary]`).
+  worker skips it (in memory) until the reset. Upgrades plan on their allowed models and wait
+  for the reset the same way; new summaries always go before upgrades. Summaries run one at a
+  time (`SummarizeService._llm_lock`) so a plan stays valid. `plan()` / `summarize --plan`
+  simulate the queue (new first, then upgrades earliest due first) without any API call. LLM
+  clients take an explicit chain `generate(request, models=[...])` (an upgrade passes its
+  allowed models).
 - **Health hook (Phase 5):** `Pipeline.llm_budget()` -> `SummarizeService.budget_status()` ->
   `list[LLMBudgetStatus]` (model, quota_day, limit, reserve, used, failed, remaining, plannable,
   resets_at) for GET /api/health.
@@ -301,6 +316,10 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   Status is the checkpoint, so `sweep()` (startup + every poll) is the crash recovery and the
   retry scheduler: a filing with attempts is due at `updated_at + base * 2^(attempts-1)`
   (capped). An LLM outage (no model answers) pauses summarising for `LLM_OUTAGE_PAUSE_SECONDS`.
+  An upgrade that finds the primary out (503 after retries) pauses **all** upgrades until the
+  time the stage re-queued it for (new summaries carry on: they can fall back). LLM steps take
+  turns across workers (`Worker._llm_turn`) and re-check the pauses once it's their turn, so an
+  outage is paid for once, not once per company (27 Nov: six upgrades x 2 requests on one 503).
   Events (`events.py`): filing_detected, filing_status_changed, summary_ready (once),
   summary_updated (upgrade, or a late copy added to sources), pipeline_error; each subscriber
   has a bounded queue that drops its oldest event when full. The worker publishes status
@@ -334,4 +353,7 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   that starts at the real now (backoff compares it with DB timestamps).
 - Tests must not depend on today's date: pin it (e.g. monkeypatch `ist_today`) when a code path
   computes a window from "now".
-- Runtime files go under `DATA_DIR` (gitignored). Sample outputs for the README go in `samples/` (committed).
+- Runtime files go under `DATA_DIR` (gitignored). Sample outputs for the README go in `samples/` (committed):
+  `samples/<symbol>/` = transcript.pdf (or source_url.txt if > 5 MB), transcript.txt (cleaned),
+  summary.json, summary.md; `samples/README.md` table with the model per company. Only
+  summaries by a full Flash model (gemini-3.8-flash or gemini-3.6-flash), **never lite**.

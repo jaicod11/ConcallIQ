@@ -25,6 +25,7 @@ from concalliq.summarize.prompts import MAP_SYSTEM, PROMPT_VERSION
 from concalliq.summarize.service import SummarizeReport, SummarizeService
 from tests.factories import make_discovered_filing, make_transcript
 from tests.summarize.gemini_stub import (
+    FLASH,
     LITE,
     PRIMARY,
     Clock,
@@ -181,6 +182,74 @@ async def test_invalid_json_twice_fails_the_filing_clearly(
     failed = await repo.get_filing(filing.id)
     assert failed is not None and failed.status is FilingStatus.FAILED
     assert "map: the model returned invalid JSON twice" in (failed.last_error or "")
+
+
+TONE = {"label": "positive", "score": 0.5, "rationale": "steady quarter"}
+# What gemini-3.6-flash answered for Sun Pharma's reduce step on 27 Nov 2026: valid JSON, but
+# only the TL;DR (citing ids that aren't there) and the tone; every section empty.
+TLDR_ONLY = json.dumps({"tldr": [{"text": "Sales grew.", "based_on": ["km1"]}], "tone": TONE})
+
+
+async def test_reduce_answer_without_items_gets_the_one_retry(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    llm = FakeLLMClient(queue={"map": [map_answer()], "reduce": [TLDR_ONLY, reduce_answer()]})
+
+    report = await service(repo, data_dir, llm).run()
+
+    [summary] = report.summarized
+    assert summary.meta.verification.kept > 0
+    first, retry = llm.calls("reduce")
+    assert "every section is empty" in retry.prompt and "every section" not in first.prompt
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.SUMMARIZED
+
+
+async def test_map_that_finds_nothing_fails_without_a_reduce_call(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    llm = FakeLLMClient(queue={"map": ["{}"]})
+
+    await service(repo, data_dir, llm).run()
+
+    assert llm.calls("reduce") == []
+    after = await repo.get_filing(filing.id)
+    assert after is not None and after.status is FilingStatus.FAILED
+    assert "found nothing to summarise" in (after.last_error or "")
+
+
+async def test_rerun_that_keeps_nothing_leaves_the_old_summary(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    await service(repo, data_dir, FakeLLMClient(answers)).run()
+    old = await repo.get_summary(filing.id)
+    assert old is not None and old.meta.verification.kept > 0
+    unbacked = json.dumps(
+        {
+            "key_metrics": [
+                {
+                    "id": "km1",
+                    "metric": "Revenue growth",
+                    "value": "99%",
+                    "evidence": [ev("revenue grew 99% this quarter")],  # not in the call
+                }
+            ],
+            "tone": TONE,
+        }
+    )
+    llm = FakeLLMClient(queue={"map": [map_answer()], "reduce": [unbacked]}, model="other")
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+
+    report = SummarizeReport()
+    await service(repo, data_dir, llm).summarize(summarized, report, again=True)
+
+    assert report.summarized == [] and "kept the old summary" in report.failures[0]
+    stored = await repo.get_summary(filing.id)
+    assert stored == old
 
 
 async def test_api_outage_is_not_the_filings_fault_and_stops_the_run(
@@ -492,6 +561,57 @@ async def test_upgrade_waits_while_the_primary_is_out_then_replaces_the_summary(
     assert after is not None and after.status_reason == f"summarised by {PRIMARY}"
 
 
+async def test_lite_summary_upgrade_may_land_on_the_full_flash_model_never_on_lite(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    """Chain 3.8-flash -> 3.6-flash -> lite: a lite summary's upgrade may use 3.8-flash or
+    3.6-flash, never lite again. On 3.6-flash, the last step up waits for the quota reset."""
+    filing = await extracted_filing(repo, company)
+    clock = Clock()  # 13:30 UTC on 26 Nov; the quota resets at 08:00 UTC on 27 Nov
+    sdk = ModelsByName({PRIMARY: overloaded(), FLASH: overloaded(), LITE: gemini_answers})
+    llm = gemini_client(sdk, fallbacks=[FLASH, LITE], max_attempts=1, clock=clock)
+    summarizer = service(repo, data_dir, llm, now=clock)
+    await summarizer.run()
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and stored.meta.models_used == [LITE]
+
+    sdk.behaviour[FLASH] = gemini_answers  # 3.6-flash is back; 3.8-flash still overloaded
+    lite_calls = sdk.models_called().count(LITE)
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+    report = SummarizeReport()
+    await summarizer.upgrade(summarized, report)
+
+    [upgraded] = report.summarized
+    assert upgraded.meta.models_used == [FLASH]
+    assert sdk.models_called().count(LITE) == lite_calls  # never fell back to lite again
+    upgrade = await repo.get_summary_upgrade(filing.id)
+    assert upgrade is not None and upgrade.due_at == datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+    assert upgrade.reason.startswith(f"written by {FLASH}")
+
+
+async def test_full_flash_summary_upgrade_asks_the_primary_only(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    filing = await extracted_filing(repo, company)
+    clock = Clock()
+    sdk = ModelsByName({PRIMARY: overloaded(), FLASH: gemini_answers, LITE: gemini_answers})
+    llm = gemini_client(sdk, fallbacks=[FLASH, LITE], max_attempts=1, clock=clock)
+    summarizer = service(repo, data_dir, llm, now=clock)
+    await summarizer.run()  # 3.8-flash overloaded: 3.6-flash wrote it
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+    requests = len(sdk.calls)
+
+    report = SummarizeReport()
+    await summarizer.upgrade(summarized, report)
+
+    assert report.summarized == [] and report.api_unavailable
+    assert sdk.models_called()[requests:] == [PRIMARY]  # one request, no fallback at all
+    stored = await repo.get_summary(filing.id)
+    assert stored is not None and stored.meta.models_used == [FLASH]
+
+
 async def test_reverify_starts_from_the_draft_without_any_llm_call(
     repo: Repository, company: Company, data_dir: Path
 ) -> None:
@@ -621,6 +741,27 @@ async def test_plan_shows_the_queue_without_calling_the_api(
         (redo.id, 2, None, True),  # an upgrade may only use the primary: wait for the reset
     ]
     assert plans[3].resumes_at == datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+
+
+async def test_plan_puts_a_lite_upgrade_on_the_full_flash_model_when_the_primary_is_spent(
+    repo: Repository, company: Company, data_dir: Path
+) -> None:
+    clock = Clock(datetime(2026, 11, 26, 13, 30, tzinfo=UTC))
+    budget = CallBudget(repo, daily_limit=20, reserve=2, now=clock)
+    for _ in range(19):
+        await budget.record(PRIMARY, ok=False)  # 1 left: less than the reserve + 2 calls
+    filing = await extracted_filing(repo, company)
+    await service(repo, data_dir, FakeLLMClient(answers, model=LITE)).run()  # lite wrote it
+    summarized = await repo.get_filing(filing.id)
+    assert summarized is not None
+    llm = FakeLLMClient(answers, model=PRIMARY, fallback_models=[FLASH, LITE])
+
+    plans = await service(repo, data_dir, llm, budget=budget, now=clock).plan(
+        [], upgrades=[summarized]
+    )
+
+    assert [(p.filing_id, p.model, p.upgrade) for p in plans] == [(filing.id, FLASH, True)]
+    assert llm.requests == []
 
 
 async def test_upgrade_without_primary_budget_waits_for_the_reset_without_a_request(

@@ -1,0 +1,849 @@
+{
+  "filing_id": 130,
+  "company": "Infosys Ltd",
+  "scrip_code": "500209",
+  "nse_symbol": "INFY",
+  "quarter": "Q2 FY27",
+  "call_date": "2026-10-23",
+  "source": "NSE",
+  "source_url": "https://nsearchives.nseindia.in/corporate/Infosys_28102026173824_SE_filing_Earnings_call_transcript.pdf",
+  "tldr": [
+    {
+      "text": "Infosys revised its FY27 constant currency revenue growth guidance to 1% to 2% YoY, down from 1.5% to 3%, while retaining its operating margin guidance of 20% to 22%.",
+      "based_on": [
+        "g1",
+        "g2"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Q2 FY27 revenues reached $5,145 mn, representing 1.5% YoY constant currency growth, while operating margins remained stable at 21%.",
+      "based_on": [
+        "km2",
+        "km3",
+        "km5"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Large deals TCV reached $5.2 bn in Q2 FY27 with 62% net new, taking H1 total large deal wins to $8.8 bn.",
+      "based_on": [
+        "km1",
+        "km9",
+        "km15"
+      ],
+      "flags": []
+    },
+    {
+      "text": "AI revenue accounted for 10.5% of total revenue in Q2 FY27, delivering 29% sequential growth.",
+      "based_on": [
+        "km7",
+        "km8"
+      ],
+      "flags": []
+    }
+  ],
+  "management_commentary": [
+    {
+      "id": "mc1",
+      "text": "Infosys sees strong growth in AI revenues, large deal pipeline, and market positioning across enterprise transformation.",
+      "evidence": [
+        {
+          "quote": "As enterprises adopt AI at scale, another quarter of strong growth in AI revenues is a recognition of our differentiated market positioning and client confidence.",
+          "speaker": "Salil Parekh"
+        },
+        {
+          "quote": "Infosys continues to gain market share, especially where economics of the program is aligned to the stakeholder interest.",
+          "speaker": "Salil Parekh"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc2",
+      "text": "Infosys observed that pricing pressure has increased across its client base due to competitive intensity and requests that AI-driven productivity benefits be passed along.",
+      "evidence": [
+        {
+          "quote": "Our Q2 has been softer and our volume continues to remain softer. We have also seen pricing pressure on the back of competitive intensity and higher ask on productivity.",
+          "speaker": "Jayesh Sanghrajka"
+        },
+        {
+          "quote": "So on the pricing, what we are seeing is that across the client base, there is demand or request requirement, which is focused on productivity benefits from the AI that are getting passed on.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc3",
+      "text": "Operating margins remained flat quarter-on-quarter due to multiple offsetting tailwinds and headwinds.",
+      "evidence": [
+        {
+          "quote": "If you look at put-and-takes of this quarter, the margins have remained flat.",
+          "speaker": "Jayesh Sanghrajka"
+        },
+        {
+          "quote": "That was offset by tailwinds of currency, 40 bps coming from the currency, 20 bps coming from a higher calendar and working days and 20 bps from the Project Maximus.",
+          "speaker": "Jayesh Sanghrajka"
+        }
+      ],
+      "flags": [
+        "term(s) headwind not in its evidence"
+      ]
+    },
+    {
+      "id": "mc4",
+      "text": "The company remains disciplined regarding contract terms and pricing thresholds when pursuing large deals.",
+      "evidence": [
+        {
+          "quote": "And we have also mentioned that in general, we have been quite disciplined about the contracts we signed in terms of the economic guideline or return.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "guidance": [
+    {
+      "id": "g1",
+      "text": "Infosys revised its FY27 constant currency revenue growth guidance to 1% to 2% YoY, narrowed from the previous range of 1.5% to 3%.",
+      "evidence": [
+        {
+          "quote": "Based on our Q2 performance and revised outlook for rest of the year, our revenue growth guidance is 1% to 2% YoY.in constant currency terms.",
+          "speaker": "Salil Parekh"
+        },
+        {
+          "quote": "So if you look at our guidance, our our last guidance was 1.5% to 3%.",
+          "speaker": "Jayesh Sanghrajka"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "g2",
+      "text": "Infosys retained its FY27 operating margin guidance range of 20% to 22%.",
+      "evidence": [
+        {
+          "quote": "Our operating margin guidance remains at 20% to 22% for the year.",
+          "speaker": "Salil Parekh"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "g3",
+      "text": "Infosys targets hiring approximately 20,000 freshers/college graduates in FY27.",
+      "evidence": [
+        {
+          "quote": "For the full year, our target remains clear at approximately 20,000, so around 20,000 like last year.",
+          "speaker": "Salil Parekh"
+        },
+        {
+          "quote": "We hired about 13,000 freshers in H1 in line with our target of approximately 20,000 for FY27.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "g4",
+      "text": "Infosys expects its effective tax rate for the year to land between 29% and 30%.",
+      "evidence": [
+        {
+          "quote": "We expect effective tax rate for the year to be in the range of 29% to 30%.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "segment_performance": [
+    {
+      "id": "seg1",
+      "segment": "Financial Services",
+      "notes": "Strong momentum in large deal signings of over $3.5 bn in Q2 with growth across global and regional banks, cards and payments, capital markets, and Europe, though mortgage faces slowdown expectations due to rate hikes.",
+      "evidence": [
+        {
+          "quote": "We had robust large deal signings in Financial Services of more than $3.5 bn in Q2 and saw growth momentum across global and regional banks, cards and payments, capital markets and Europe. Mortgage sector is expected to see a slowdown due to increased rate hike expectation.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg2",
+      "segment": "Energy Utilities",
+      "notes": "Infosys sees good strength in Energy Utilities.",
+      "evidence": [
+        {
+          "quote": "We see good strength on Energy Utilities.",
+          "speaker": "Salil Parekh"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg3",
+      "segment": "Manufacturing",
+      "notes": "Faces near-term pressures including lower revenue from a large client, with Middle East conflict, inflation, and tariffs constraining discretionary spend.",
+      "evidence": [
+        {
+          "quote": "Manufacturing continues to face near-term pressures, including lower revenue from a large client. Middle East conflict, inflation and tariffs are constraining discretionary spend and extending decision cycles.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg4",
+      "segment": "Retail",
+      "notes": "Sequential growth was impacted by lower third-party revenues and macro uncertainty leading to client ramp-downs, with consumer tech and logistics most affected.",
+      "evidence": [
+        {
+          "quote": "Sequential growth in Retail segment was primarily impacted by lower third-party revenues. Additionally, subdued environment and macro uncertainty resulted in soft consumer demand, which has led to ramp-downs in some clients. Consumer tech and Logistics are most impacted on account of supply chain disruptions.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg5",
+      "segment": "Hi-Tech",
+      "notes": "Impacted by lower third-party revenues and reduced spending from a few large clients due to cost pressures and budget cuts.",
+      "evidence": [
+        {
+          "quote": "Hi-Tech segment was impacted by lower third-party revenues as well as reduced spend in a few large clients due to cost pressures emanating from budget cuts.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg6",
+      "segment": "North America",
+      "notes": "North America experienced softness due to lower discretionary spend and client-specific ramp-downs.",
+      "evidence": [
+        {
+          "quote": "So, if you look at North America, as I said earlier, there have been certain segments which were impacted because of the lower discretionary spend and the client-specific ramp downs that were mainly from North America, and therefore, you see a softness in North America.",
+          "speaker": "Jayesh Sanghrajka"
+        }
+      ],
+      "flags": [
+        "fuzzy quote match (100%)"
+      ]
+    },
+    {
+      "id": "seg7",
+      "segment": "Europe and Rest of the World",
+      "notes": "Europe and the rest of the world markets have been stronger.",
+      "evidence": [
+        {
+          "quote": "The Europe and the rest of the market has been stronger.",
+          "speaker": "Jayesh Sanghrajka"
+        }
+      ],
+      "flags": [
+        "segment name 'Europe and Rest of the World' not backed by its evidence (world)"
+      ]
+    },
+    {
+      "id": "seg8",
+      "segment": "India",
+      "notes": "India revenue went up in Q2 due to seasonality related to tax returns filing contracts.",
+      "evidence": [
+        {
+          "quote": "So, if you look at India, this quarter, the revenue has actually gone up. And typically, there is a little bit of a seasonality because one of our contracts, you do get revenue.",
+          "speaker": "Jayesh Sanghrajka"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg9",
+      "segment": "EURS",
+      "notes": "Demands remain stable with client spending focused on targeted cost optimization and core modernization; large deal pipeline grew significantly over the last year.",
+      "evidence": [
+        {
+          "quote": "EURS segment continues to see stable demand with client spending concentrated on targeted, high impact programs rather than broad based discretionary initiatives.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        },
+        {
+          "quote": "Large deal pipeline has grown significantly in last one year, which provides future growth visibility.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg10",
+      "segment": "Communications",
+      "notes": "Witnessing a challenging demand environment with clients maintaining tight control over discretionary spend and prioritizing cost efficiency.",
+      "evidence": [
+        {
+          "quote": "Communications segment is witnessing a challenging demand environment with clients maintaining tight control over discretionary spend and prioritizing cost efficiency.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "key_metrics": [
+    {
+      "id": "km1",
+      "metric": "Large deals / TCV",
+      "value": "$5.2 bn",
+      "context": "Q2 large deals TCV",
+      "period": "Q2 FY27",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "Our large deals were another standout at $5.2 bn for the quarter.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": [
+        "term(s) TCV not in its evidence"
+      ]
+    },
+    {
+      "id": "km2",
+      "metric": "Q2 revenues",
+      "value": "$5,145 mn",
+      "context": "Quarterly revenues",
+      "period": "Q2 FY27",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "Q2 revenues were $5,145 mn, an increase of 1.2% sequentially and 1.5% on YoY in constant currency terms.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km3",
+      "metric": "revenue growth (constant currency)",
+      "value": "1.5%",
+      "context": "YoY growth",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Our revenue growth for Q2 was at 1.5% YoY and 1.2% sequentially in constant currency terms.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km4",
+      "metric": "revenue growth (constant currency) sequential",
+      "value": "1.2%",
+      "context": "Sequential growth",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Our revenue growth for Q2 was at 1.5% YoY and 1.2% sequentially in constant currency terms.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km5",
+      "metric": "operating margin",
+      "value": "21%",
+      "context": "Operating margin",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Operating margin was stable at 21%.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km6",
+      "metric": "Free cash flow",
+      "value": "$928 mn",
+      "context": "Free cash flow",
+      "period": "Q2 FY27",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "Free cash flow was strong at $928 mn for the quarter.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km7",
+      "metric": "AI revenue share of total revenue",
+      "value": "10.5%",
+      "context": "AI revenue share",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Our AI revenue was standout at 10.5% of our total revenue, growing 29% sequentially.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km8",
+      "metric": "AI revenue growth sequential",
+      "value": "29%",
+      "context": "AI revenue sequential growth",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Our AI revenue was standout at 10.5% of our total revenue, growing 29% sequentially.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km9",
+      "metric": "H1 total large deal wins",
+      "value": "$8.8 bn",
+      "context": "H1 TCV",
+      "period": "H1 FY27",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "This takes H1's total large deal wins to $8.8 bn, which is a YoY growth of 28% with 62% net new.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": [
+        "term(s) TCV not in its evidence"
+      ]
+    },
+    {
+      "id": "km10",
+      "metric": "attrition",
+      "value": "12.7%",
+      "context": "Attrition rate",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Attrition reduced to 12.7% versus 13% sequentially.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km11",
+      "metric": "Net headcount change",
+      "value": "4,400",
+      "context": "Headcount net increase",
+      "period": "Q2 FY27",
+      "unit": "employees",
+      "evidence": [
+        {
+          "quote": "Net headcount increased by about 4,400 employees.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km12",
+      "metric": "interim dividend",
+      "value": "₹26",
+      "context": "Interim dividend per share",
+      "period": "Q2 FY27",
+      "unit": "₹",
+      "evidence": [
+        {
+          "quote": "The Board has announced an interim dividend of ₹26, an increase of 13% compared to last year.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km13",
+      "metric": "cash and cash equivalents",
+      "value": "$4.7 bn",
+      "context": "Cash balance",
+      "period": "Q2 FY27",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "We ended the quarter with cash and cash equivalents at $4.7 bn and a debt-free balance sheet.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km14",
+      "metric": "EPS",
+      "value": "₹19.32",
+      "context": "Earnings per share",
+      "period": "Q2 FY27",
+      "unit": "₹",
+      "evidence": [
+        {
+          "quote": "EPS for the quarter stood at ₹19.32, up 8.7% on a Y-on-Y basis.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km15",
+      "metric": "net new share of large deal wins",
+      "value": "62%",
+      "context": "Net new proportion of TCV",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Of this, 62% was net new.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": [
+        "term(s) TCV not in its evidence",
+        "metric name 'net new share of large deal wins' not backed by its evidence (large, deal, wins)"
+      ]
+    }
+  ],
+  "notable_qa": [
+    {
+      "id": "qa1",
+      "question": "The analyst inquired about the drivers behind the growth guidance revision.",
+      "answer": "Management explained that increased competitive intensity limited expected price increases, revenue volumes were softer than expected, and discretionary spending slowed in Retail and Hi-Tech.",
+      "asked_by": "Bryan Bergin (TD Cowen)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "I was hoping to isolate what changed most in the growth guidance revision versus last quarter?",
+          "speaker": "Bryan Bergin (analyst, TD Cowen)"
+        },
+        {
+          "quote": "If you look at what we are seeing today is a pricing pressure on the back of competitive intensity, which has increased in the last couple of quarters. And therefore, that pricing expansion that we are expecting at the beginning of the year has not materialized.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        },
+        {
+          "quote": "And slower discretionary spend in some of the sectors, especially the Retail and Hi- Tech that we called out. So those are the three specific reasons that led to lower than our expected revenue in this quarter.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa2",
+      "question": "The analyst asked about the nature of the newly signed net new mega deal and its impact on margins.",
+      "answer": "Management stated that it is a business transformation deal leveraging AI for tech and operations work, with no asset takeovers and no expected margin impact during transition this year.",
+      "asked_by": "Surendra Goyal (Citi)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Could you just talk a bit about the nature of work in this net new mega deal? And does it also have any margin implications during the ramp up phase? Thanks.",
+          "speaker": "Surendra Goyal (analyst, Citi)"
+        },
+        {
+          "quote": "So there, what we are seeing is, it is a business transformation opportunity where we are really using AI to make sure that all of the tech and ops work is better serviced.",
+          "speaker": "Salil Parekh (management)"
+        },
+        {
+          "quote": "We do not see any real margin impact on the transition in this year at all on this one.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa4",
+      "question": "The analyst asked about the growth rate of AI revenue and whether legacy contract deflation will be offset by AI growth.",
+      "answer": "Management stated that AI revenue (now 10.5% of total) represents new revenue growing 29% quarter-on-quarter, which helps address productivity-driven deflation in legacy parts of the portfolio.",
+      "asked_by": "Vibhor Singhal (Nuvama Institutional Equities)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "So just wondering if is there a number that we can provide in terms of what is the year-on-year growth rate that we are looking at this number.",
+          "speaker": "Vibhor Singhal (analyst, Nuvama Institutional Equities)"
+        },
+        {
+          "quote": "The revenue of 10.5% AI, we are sharing is new revenue.",
+          "speaker": "Salil Parekh (management)"
+        },
+        {
+          "quote": "And at 29% Q-on-Q with the assumptions you can make for Y-on-Y, that is exactly how we see this scaling out and addressing what we are seeing in the AI productivity on the other piece of the revenue.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa5",
+      "question": "The analyst inquired whether net new deal win conversions to revenue are experiencing leakages or structural delays.",
+      "answer": "Management affirmed that conversion ratios remain stable, and productivity impacts have already run their course in parts of the portfolio, supporting a solid growth outlook for next year.",
+      "asked_by": "Gaurav Rateria (Morgan Stanley)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "So, is there any indication to say that these leakages have peaked out and from here on are not likely to deteriorate further?",
+          "speaker": "Gaurav Rateria (analyst, Morgan Stanley)"
+        },
+        {
+          "quote": "So we feel quite good that the conversion ratio is stable and the productivity while it is going on, at least some part of the portfolio has already witnessed it.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": [
+        "term(s) guidance not in its evidence"
+      ]
+    },
+    {
+      "id": "qa6",
+      "question": "The analyst asked whether organic growth is positioned for recovery next year based on deal momentum and headwinds.",
+      "answer": "Management indicated that strong AI growth, recent mega deal wins, and a solid large deal pipeline position the organic business to be in good shape for the coming year.",
+      "asked_by": "Kumar Rakesh (BNP Paribas Mutual Fund)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Based on the deals that you have locked in so far and the visibility that you have on the flux of your existing deals, do you think you can see next year organic growth, which is flat this year? Do you see some recovery?",
+          "speaker": "Kumar Rakesh (analyst, BNP Paribas Mutual Fund)"
+        },
+        {
+          "quote": "And the mega deal win that we shared, which gives us support for next year, plus the pipeline that we see on the mega deals and large deals overall, we feel good that the organic business (Editor's comment) will be in a good shape in next year.",
+          "speaker": "Salil Parekh (management)"
+        }
+      ],
+      "flags": [
+        "term(s) headwind not in its evidence"
+      ]
+    },
+    {
+      "id": "qa7",
+      "question": "Why narrow guidance despite healthy TCV, and what opportunities exist in cyber security given recent AI cyber-attack concerns?",
+      "answer": "Guidance factors in AI productivity compression, competitive intensity, and offshore shift. Infosys sees cyber security as a significant growth opportunity using frontier models and agent-based defenses.",
+      "asked_by": "Chandra Srikanth (Moneycontrol)",
+      "session": "media_call",
+      "evidence": [
+        {
+          "quote": "Despite a healthy TCV, why did you sort of narrow the guidance band? And secondly, this week, there have been a lot of talk about cyber-attacks because of AI.",
+          "speaker": "Chandra Srikanth"
+        },
+        {
+          "quote": "So, I think the cyber one is a huge opportunity for Infosys. But the capabilities have to be very strong.",
+          "speaker": "Salil Parekh"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "risks": [
+    {
+      "id": "r1",
+      "text": "Macroeconomic headwinds including geopolitical tensions, Middle East conflict, rising interest rates, 10-year yield near 5%, and tariffs create uncertainty and extend decision cycles.",
+      "evidence": [
+        {
+          "quote": "Now the macro environment is also equally in a place where there is continuing different wars. There were some interest rate increases. There was also the 10-year yield, which is now neighbouring to 5%. And there is continuing element of tariffs, which creates a different type of an environment for the global economy and therefore, for the type of clients that we work with, which is essentially the Global 2000.",
+          "speaker": "Salil Parekh"
+        },
+        {
+          "quote": "Middle East conflict, inflation and tariffs are constraining discretionary spend and extending decision cycles.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": [
+        "term(s) headwind not in its evidence"
+      ]
+    },
+    {
+      "id": "r2",
+      "text": "H2 margins face potential headwinds from upcoming compensation hikes, pricing pressures, and increasing AI productivity expectations.",
+      "evidence": [
+        {
+          "quote": "As you look forward, the next half, which is H2, we will have impact coming from compensation, as you rightly said, so that will have a headwind. We will see continued intensity on pricing.",
+          "speaker": "Jayesh Sanghrajka"
+        },
+        {
+          "quote": "Expectations for AI-led productivity commitments are increasing competitive intensity and reshaping commercial model.",
+          "speaker": "Jayesh Sanghrajka (management)"
+        }
+      ],
+      "flags": [
+        "term(s) margin not in its evidence"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "kind": "exchange_filing",
+      "exchange": "NSE",
+      "url": "https://nsearchives.nseindia.in/corporate/Infosys_28102026173824_SE_filing_Earnings_call_transcript.pdf",
+      "filing_id": 130,
+      "note": ""
+    },
+    {
+      "kind": "exchange_filing",
+      "exchange": "BSE",
+      "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/7982fc61-7765-4981-ab3d-6aec36ba2137.pdf",
+      "filing_id": 155,
+      "note": "duplicate"
+    }
+  ],
+  "tone": {
+    "label": "neutral",
+    "score": 0.1,
+    "rationale": "Infosys reported solid large deal wins and strong AI revenue growth, though full-year revenue growth guidance was revised downward due to pricing pressure and volume softness."
+  },
+  "meta": {
+    "model": "gemini-3.8-flash",
+    "prompt_version": "v3",
+    "chunk_count": 2,
+    "llm_calls": 4,
+    "cached_calls": 0,
+    "generated_at": "2026-11-27T11:12:55.611843Z",
+    "transcript_sha256": "81ff998bfea9c12e9114c63c2af0638253893d13d3e4467045d91fc6e86e79d5",
+    "verification": {
+      "kept": 45,
+      "dropped": 1,
+      "flagged": 11,
+      "dropped_items": [
+        {
+          "section": "notable_qa",
+          "item": "The analyst asked about margin headwinds and tailwinds for the second half of the fiscal year.",
+          "reason": "number(s) 20, 22 not in its evidence quotes (only elsewhere in the call)"
+        }
+      ],
+      "flagged_items": [
+        {
+          "section": "management_commentary",
+          "item": "Operating margins remained flat quarter-on-quarter due to multiple offsetting tailwinds and headwinds.",
+          "reason": "term(s) headwind not in its evidence"
+        },
+        {
+          "section": "segment_performance",
+          "item": "North America",
+          "reason": "fuzzy quote match (100%)"
+        },
+        {
+          "section": "segment_performance",
+          "item": "Europe and Rest of the World",
+          "reason": "segment name 'Europe and Rest of the World' not backed by its evidence (world)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Large deals / TCV",
+          "reason": "term(s) TCV not in its evidence"
+        },
+        {
+          "section": "key_metrics",
+          "item": "H1 total large deal wins",
+          "reason": "term(s) TCV not in its evidence"
+        },
+        {
+          "section": "key_metrics",
+          "item": "net new share of large deal wins",
+          "reason": "term(s) TCV not in its evidence"
+        },
+        {
+          "section": "key_metrics",
+          "item": "net new share of large deal wins",
+          "reason": "metric name 'net new share of large deal wins' not backed by its evidence (large, deal, wins)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "The analyst inquired whether net new deal win conversions to revenue are experiencing leakages or structural delays.",
+          "reason": "term(s) guidance not in its evidence"
+        },
+        {
+          "section": "notable_qa",
+          "item": "The analyst asked whether organic growth is positioned for recovery next year based on deal momentum and headwinds.",
+          "reason": "term(s) headwind not in its evidence"
+        },
+        {
+          "section": "risks",
+          "item": "Macroeconomic headwinds including geopolitical tensions, Middle East conflict, rising interest rates, 10-year yield near",
+          "reason": "term(s) headwind not in its evidence"
+        },
+        {
+          "section": "risks",
+          "item": "H2 margins face potential headwinds from upcoming compensation hikes, pricing pressures, and increasing AI productivity ",
+          "reason": "term(s) margin not in its evidence"
+        }
+      ]
+    },
+    "tokens": {
+      "prompt": 53344,
+      "output": 19271,
+      "thinking": 6062,
+      "total": 78677
+    },
+    "thinking_levels": {
+      "map": "low",
+      "reduce": "medium"
+    },
+    "duration_seconds": 128.5,
+    "models_used": [
+      "gemini-3.6-flash"
+    ],
+    "calls": [
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 11869,
+          "output": 6621,
+          "thinking": 0,
+          "total": 18490
+        },
+        "fallback_reason": "gemini-3.8-flash: 503"
+      },
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 13332,
+          "output": 7353,
+          "thinking": 0,
+          "total": 20685
+        },
+        "fallback_reason": "gemini-3.8-flash: 503"
+      },
+      {
+        "step": "reduce",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 14012,
+          "output": 413,
+          "thinking": 1632,
+          "total": 16057
+        },
+        "fallback_reason": "gemini-3.8-flash: 503"
+      },
+      {
+        "step": "reduce",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 14131,
+          "output": 4884,
+          "thinking": 4430,
+          "total": 23445
+        },
+        "fallback_reason": "gemini-3.8-flash: 503"
+      }
+    ]
+  }
+}

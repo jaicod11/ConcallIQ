@@ -56,6 +56,10 @@ MIN_QUOTE_WORDS = 3
 # fine unless it follows a digit (a decimal's tail): Bharti Airtel writes "Rs.60,900 Crores".
 _NUMBER = re.compile(r"(?<![A-Za-z0-9])(?<![0-9]\.)\d+(?:,\d+)*(?:\.\d+)?")
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
+# A currency code written against the number ("INR1,61,000", "USD455" in Sun Pharma's call,
+# "INR26" in Infosys's): split it off first, or _NUMBER (which skips digits glued to letters,
+# so "Q2" / "FY27" stay labels) would read only the digits after the comma: 61,000.
+_CURRENCY_PREFIX = re.compile(r"(?<![A-Za-z])(INR|USD|EUR|GBP|JPY|CNY|Rs)(?=\d)", re.IGNORECASE)
 _EDGE = 20  # characters added on each side of a fuzzy match before comparing its numbers
 _SHORT_YEAR = re.compile(
     r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*)\s*['’]\s*(\d{2})\b"
@@ -290,9 +294,11 @@ def numbers_in(text: str) -> set[Decimal]:
     """Numeric values in text, compared by value: '1,234' == '1234', '12.50' == '12.5'.
 
     A month with a short year ("September'26", "Mar '27") counts as the full year, because
-    speakers say '26 and the model writes 2026 (seen in the HDFC Bank call).
+    speakers say '26 and the model writes 2026 (seen in the HDFC Bank call). A currency code
+    glued to the number ("INR1,61,000") is read as the whole number.
     """
     text = _SHORT_YEAR.sub(r"\1 20\2", text)
+    text = _CURRENCY_PREFIX.sub(r"\1 ", text)
     values = set()
     for match in _NUMBER.finditer(text):
         if _is_label_suffix(text[match.end() : match.end() + 2]):

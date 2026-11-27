@@ -13,7 +13,9 @@ from concalliq.summarize.chunker import Chunk
 # v3 (2026-11-26): a paraphrase may only restate its quotes (up to 3 per item); a metric's
 # evidence must name the metric, in the speaker's own term; sector checklist of metrics to look
 # for; guidance and key metrics count from any session (media call too).
-PROMPT_VERSION = "v3"
+# v4 (2026-11-27, after the gemini-3.6-flash summaries): an entity or segment named in a metric
+# ("Bharti Hexacom revenue") must be named by a quote too, and a segment by its quotes.
+PROMPT_VERSION = "v4"
 
 MAP_SYSTEM = """\
 You extract facts from ONE PART of an Indian listed company's earnings call transcript, for a
@@ -47,14 +49,17 @@ Sections:
   "margins should improve from Q4"), with their caveats. If guidance was changed and this part
   states the old and the new value, say both ("revised from X to Y") with both quotes.
 - segment_performance: a business segment, geography or vertical (`segment`) and how it did
-  (`notes`).
+  (`notes`). A quote must name the segment: if the sentence with the figures doesn't, also
+  quote the words just before it that do.
 - key_metrics: reported figures. `metric` uses the speaker's own term for it (e.g. "PSL
   achievement", not a new abbreviation); `value` exactly as spoken (e.g. "4.18%"); `period` =
   the period the value is for, only if stated (e.g. "Q2 FY27", "H1 FY27", "FY27", "Sep-26");
   `unit`; a short `context`. A comparison (YoY, QoQ, "vs 9% a year ago", "13 bps lower") is not
   a period: put it in `context`. The evidence must name the metric: if the sentence with the
   number doesn't (e.g. "September'26 annual growth is about 11.2%"), also quote the words just
-  before it that do (e.g. "especially for retail assets ex agri").
+  before it that do (e.g. "especially for retail assets ex agri"). The same goes for a
+  subsidiary, segment or geography you put in `metric` (e.g. "Bharti Hexacom revenue" needs a
+  quote that says Bharti Hexacom); if no quote names it, leave it out of `metric`.
 - notable_qa: one item for every analyst or journalist who asks a substantive question in this
   part (skip audio checks, thanks and congratulations); several questions from one person can be
   one item. `question` and `answer` are short summaries of the quotes; `asked_by` is

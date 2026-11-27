@@ -21,6 +21,7 @@ REQUEST = LLMRequest(
 
 PRIMARY = "gemini-3.8-flash"
 FALLBACK = "gemini-3.7-flash"
+FLASH = "gemini-3.6-flash"  # a full Flash model between the primary and lite
 LITE = "gemini-3.5-flash-lite"
 
 

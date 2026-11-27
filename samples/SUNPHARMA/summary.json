@@ -1,0 +1,671 @@
+{
+  "filing_id": 281,
+  "company": "Sun Pharmaceutical Industries Ltd",
+  "scrip_code": "524715",
+  "nse_symbol": "SUNPHARMA",
+  "quarter": "Q2 FY27",
+  "call_date": "2026-10-30",
+  "source": "NSE",
+  "source_url": "https://nsearchives.nseindia.in/corporate/SUNPHARMA456_04112026191520_IntimationSE20261104EarningsCallTranscriptQ2FY27_Signed.pdf",
+  "tldr": [
+    {
+      "text": "Q2 FY27 sales reached INR 1,61,000 million with EBITDA of INR 47,439 million and adjusted net profit of INR 31,620 million.",
+      "based_on": [
+        "km1",
+        "km3",
+        "km6"
+      ],
+      "flags": []
+    },
+    {
+      "text": "India formulations sales grew 17.3% YoY to INR 55,523 million, whereas US business sales declined 8.2% YoY due to lenalidomide erosion.",
+      "based_on": [
+        "seg2",
+        "seg3",
+        "r1"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Management maintained its full-year guidance for FY27 and expects the Organon transaction to close in Q4 FY27.",
+      "based_on": [
+        "g1",
+        "g2"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Sun Pharma voluntarily recalled 11 ophthalmology products and temporarily halted manufacturing at its Assam facility.",
+      "based_on": [
+        "mc5"
+      ],
+      "flags": []
+    }
+  ],
+  "management_commentary": [
+    {
+      "id": "mc1",
+      "text": "Gross margin expansion in Q2 FY27 was driven by product mix and favorable currency tailwinds.",
+      "evidence": [
+        {
+          "quote": "Gross margin was at 80.8% for the quarter, higher than the same period last year, largely on account of a better product mix and favorable currency tailwinds.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc2",
+      "text": "Adjusted for lenalidomide sales in Q2 FY26, EBITDA growth exceeded revenue growth for the quarter.",
+      "evidence": [
+        {
+          "quote": "Please note that Q2 FY26 had some benefit from lenalidomide sales. Adjusted for lenalidomide, EBITDA growth has outpaced revenue growth.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc3",
+      "text": "R&D spend is expected to catch up and ramp up in the second half of FY27.",
+      "evidence": [
+        {
+          "quote": "These numbers are tracking lower than our intended R&D spend, but we expect the second half of the year to catch up some of this R&D spend.",
+          "speaker": "Dilip Shanghvi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc4",
+      "text": "The company expects Ilumya performance in the US to recover to typical growth levels following implemented interventions and new indication launches.",
+      "evidence": [
+        {
+          "quote": "We put key interventions in place already. And as I mentioned, those interventions, coupled with the launch in psoriatic arthritis, we believe will return Ilumya to more typical growth patterns.",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc5",
+      "text": "Sun Pharma voluntarily recalled 11 ophthalmology products and temporarily stopped manufacturing activities at its Assam facility.",
+      "evidence": [
+        {
+          "quote": "But what I can say is that there are 11 ophthalmology products, which we have voluntarily recalled. And we voluntarily initiated a temporary cessation of our manufacturing activities, and we have kept the Indian regulator informed about it.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "guidance": [
+    {
+      "id": "g1",
+      "text": "The acquisition of Organon remains on schedule to close by Q4 FY27.",
+      "evidence": [
+        {
+          "quote": "We are now on track to close the transaction as per earlier communicated timelines, that is Q4 of FY27.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "g2",
+      "text": "Management maintains its full-year guidance for FY27.",
+      "evidence": [
+        {
+          "quote": "Regarding the guidance, I think we'll stick to what guidance we have given at the beginning of the year.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "segment_performance": [
+    {
+      "id": "seg1",
+      "segment": "Global Innovative Medicine",
+      "notes": "Sales grew by 6.9% year-on-year to USD 356 million in Q2 FY27, accounting for 21.1% of consolidated sales.",
+      "evidence": [
+        {
+          "quote": "In Q2 FY27, our Innovative Medicines sales were up 6.9% to reach USD356 million. The business accounted for 21.1% of Sun sales for the quarter.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": [
+        "segment name 'Global Innovative Medicine' not backed by its evidence (global)"
+      ]
+    },
+    {
+      "id": "seg2",
+      "segment": "India formulations",
+      "notes": "Sales reached INR 55,523 million in Q2 FY27, up 17.3% YoY, contributing 34.5% to total consolidated sales.",
+      "evidence": [
+        {
+          "quote": "The sales of India formulations were INR55,523 million for the quarter, recording a growth of 17.3%. India sales accounted for 34.5% of total consolidated sales for the quarter.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg3",
+      "segment": "US business",
+      "notes": "Sales declined 8.2% year-on-year to USD 455 million in Q2 FY27 due to lenalidomide erosion, but grew 6.5% quarter-on-quarter, making up 27% of consolidated sales.",
+      "evidence": [
+        {
+          "quote": "Overall, the US business reported sales of USD455 million for the quarter, declining by 8.2%. This decline is largely due to lenalidomide erosion. On a quarter-over-quarter basis, the US business has grown by 6.5%. The US accounted for 27% of consolidated sales for the quarter",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg4",
+      "segment": "Emerging Markets",
+      "notes": "Formulation revenues increased 7.6% year-on-year (7.4% in constant currency terms) to USD 350 million, accounting for 20.7% of consolidated revenue.",
+      "evidence": [
+        {
+          "quote": "Our formulation revenue in Emerging Markets were USD350 million, up by 7.6% over Q2 last year. The underlying growth in a constant currency term was 7.4%. Emerging markets accounted for 20.7% of total consolidated revenue for Q2.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg5",
+      "segment": "Rest of the World",
+      "notes": "Formulation revenues were USD 241 million, accounting for approximately 14.3% of total consolidated revenue in Q2 FY27.",
+      "evidence": [
+        {
+          "quote": "Formulation revenues in Rest of the World for the quarter were USD241 million, higher than Q2 last year. Rest of the world markets accounted for approximately 14.3% of consolidated revenue.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "key_metrics": [
+    {
+      "id": "km1",
+      "metric": "sales",
+      "value": "1,61,000 million",
+      "context": "registering a growth of 11.8% vis-a-vis Q2 FY26",
+      "period": "Q2 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "During the second quarter of FY27, sales were at INR1,61,000 million, registering a growth of 11.8% vis-a-vis Q2 FY26.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km2",
+      "metric": "Gross margin",
+      "value": "80.8%",
+      "context": "higher than the same period last year",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Gross margin was at 80.8% for the quarter, higher than the same period last year, largely on account of a better product mix and favorable currency tailwinds.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km3",
+      "metric": "EBITDA",
+      "value": "47,439 million",
+      "context": "an increase of 4.8% over Q2 last year",
+      "period": "Q2 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "EBITDA for the quarter was INR47,439 million, an increase of 4.8% over Q2 last year.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km4",
+      "metric": "EBITDA margins",
+      "value": "29.3%",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "EBITDA margins came in at 29.3%.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km5",
+      "metric": "Reported net profit after tax",
+      "value": "19,885 million",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "Reported net profit after tax for Q2 FY27 was INR19,885 million, while adjusted net profit for the quarter was INR31,620 million.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km6",
+      "metric": "adjusted net profit",
+      "value": "31,620 million",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "Reported net profit after tax for Q2 FY27 was INR19,885 million, while adjusted net profit for the quarter was INR31,620 million.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km7",
+      "metric": "EPS",
+      "value": "8.3",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "INR per share",
+      "evidence": [
+        {
+          "quote": "EPS for the quarter was INR8.3 per share.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km8",
+      "metric": "Effective tax rate",
+      "value": "28.3%",
+      "context": "versus 24.7% in Q2 FY26",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Effective tax rate for the quarter was 28.3% versus 24.7% in Q2 FY26.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km9",
+      "metric": "net cash",
+      "value": "3.3 billion",
+      "context": "at the consolidated level",
+      "period": "",
+      "unit": "USD",
+      "evidence": [
+        {
+          "quote": "Balance sheet continues to be strong with a net cash of USD3.3 billion at the consolidated level.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km10",
+      "metric": "sales",
+      "value": "3,12,836 million",
+      "context": "registering a growth of 11% over the first half last year",
+      "period": "H1 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "For the first half, sales were at INR3,12,836 million, registering a growth of 11% over the first half last year.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km11",
+      "metric": "EBITDA",
+      "value": "91,616 million",
+      "context": "registering a growth of 3.8% over the first half of last year",
+      "period": "H1 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "EBITDA for the first half was INR91,616 million, registering a growth of 3.8% over the first half of last year.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km12",
+      "metric": "Adjusted net profit",
+      "value": "62,515 million",
+      "context": "",
+      "period": "H1 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "Adjusted net profit for H1 was INR62,515 million.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km13",
+      "metric": "market share",
+      "value": "8.6%",
+      "context": "in Indian pharmaceutical market",
+      "period": "MAT September '26",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Sun Pharma is ranked number 1 and holds 8.6% market share in over INR2,618 billion Indian pharmaceutical market as per Pharmarack MAT September '26.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km14",
+      "metric": "Sun volume growth",
+      "value": "6.7%",
+      "context": "compares favorably to IPM growth of 1.8%",
+      "period": "Q2 FY27",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Sun volume growth was 6.7% for the quarter compares favorably to IPM growth of 1.8%.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km15",
+      "metric": "R&D",
+      "value": "7,784 million",
+      "context": "or 4.8% of sales",
+      "period": "Q2 FY27",
+      "unit": "INR",
+      "evidence": [
+        {
+          "quote": "Consolidated investments towards R&D for Q2 '27 stands at INR7,784 million or 4.8% of sales.",
+          "speaker": "Dilip Shanghvi"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "notable_qa": [
+    {
+      "id": "qa1",
+      "question": "What is driving the slowdown in US Ilumya growth, what actions are taken, and what is the timeline for recovery and psoriatic arthritis expansion?",
+      "answer": "Management identified key factors causing the slowdown and implemented interventions that, along with the psoriatic arthritis indication launch, are expected to return Ilumya to more typical growth patterns over the next few quarters.",
+      "asked_by": "Kunal Dhamesha (Macquarie Capital)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "First one on the slowdown in growth for Ilumya in US Rick, can you highlight what is driving that? And what kind of actions we have taken? And what's the time line in terms of the recovery in the growth?",
+          "speaker": "Kunal Dhamesha"
+        },
+        {
+          "quote": "Yes, I don't want to get into the -- all the details, but we have identified a few key things that have led to the slowdown. We put key interventions in place already.",
+          "speaker": "Richard Ascroft"
+        },
+        {
+          "quote": "Over the next few quarters.",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa2",
+      "question": "When will Leqselvi and Unloxcyt meaningfully contribute, and will the psoriatic arthritis indication add prescriptions faster?",
+      "answer": "Management is confident in both launches, noting updated guidelines and durable clinical data as catalysts for Unloxcyt and Leqselvi, while psoriatic arthritis presents a unique quarterly HCP-administered option that rheumatologists can adopt quickly.",
+      "asked_by": "Neha Manpuria (Bank of America)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Rick, on the specialties for the US, I just wanted to understand since it's been over a year since we have launched Leqselvi and close to 9 months since we have launched Unloxcyt, when should we start seeing meaningful contribution from these 2 launches?",
+          "speaker": "Neha Manpuria"
+        },
+        {
+          "quote": "And really, what that means now is Unloxcyt is a preferred agent, and that will really help us continue to accelerate access for patients and guide clinician confidence.",
+          "speaker": "Richard Ascroft"
+        },
+        {
+          "quote": "We are increasing, as I mentioned, to cover rheumatologists and those customers are familiar with products like Ilumya.",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa3",
+      "question": "What are the commercialization and marketing plans for the licensed PCSK9 inhibitor outside the US and China?",
+      "answer": "Sun Pharma will leverage its existing field force capabilities in key markets and add capabilities in others over the next couple of months, with spending covered under overall budget guidance.",
+      "asked_by": "Damayanti Kerai (HSBC)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "My question is regarding the new licensed PCSK9 inhibitor, which you will be launching in -- outside US and China market.",
+          "speaker": "Damayanti Kerai"
+        },
+        {
+          "quote": "So there are many markets where we have capabilities and field force to promote product to cardiologists. And that is what we will leverage. There are some markets where we don't have capabilities where we need to go and add those.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": [
+        "term(s) guidance not in its evidence"
+      ]
+    },
+    {
+      "id": "qa4",
+      "question": "Is the Ilumya slowdown in the US due to market saturation or execution issues?",
+      "answer": "The slowdown stems from a combination of market dynamics and execution factors, though management sees continued strong potential in patients requiring extra care.",
+      "asked_by": "Bino Pathiparampil (Elara Capital)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Is it something to do with the market getting saturated? Or is it something related to the sales strategy or some sales execution, for example, salespeople leaving, etcetera?",
+          "speaker": "Bino Pathiparampil"
+        },
+        {
+          "quote": "No, it's really a variety of things. I think there's a bit of market, but frankly, part of it is execution as well, and that's the intervention we put in place.",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa5",
+      "question": "What is the expected borrowing cost for the Organon acquisition and the percentage attributed to goodwill?",
+      "answer": "The effective borrowing cost should align with Organon's current borrowing costs, while goodwill will be determined through standard accounting standards upon closing.",
+      "asked_by": "Vishal Manchanda (Systematix)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "With respect to the Organon deal, can you share what should be our effective cost of borrowing? And what percentage of the acquisition cost would be attributable to goodwill?",
+          "speaker": "Vishal Manchanda"
+        },
+        {
+          "quote": "I think the rate of borrowing should be more or less in line with the current borrowing cost of Organon.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa6",
+      "question": "Is the report about the Indian regulator asking Sun Pharma to stop ophthalmic product production in Assam true?",
+      "answer": "Management did not comment on media reports but confirmed voluntarily recalling 11 ophthalmic products and initiating a temporary halt in manufacturing while taking remedial steps.",
+      "asked_by": "Vishal Manchanda (Systematix)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "There's a media article citing that the Indian drug regulator has asked Sun Pharma to discontinue production of ophthalmic products from its Assam plant. Can you comment whether this is true and whether this would have any material adverse impact on our numbers?",
+          "speaker": "Vishal Manchanda"
+        },
+        {
+          "quote": "No, Vishal, I can't comment on what media has reported. But what I can say is that there are 11 ophthalmology products, which we have voluntarily recalled.",
+          "speaker": "Kirti Ganorkar"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa8",
+      "question": "What is the exact structuring and cost of the debt piece for the Organon transaction?",
+      "answer": "The borrowing cost reference is based on Organon's total weighted average cost of debt, while Sun Pharma's recent NCD issue was for local debt repayment rather than transaction financing.",
+      "asked_by": "Ashutosh Kumar Jha (Balyasny Asset Management)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Just wanted to understand what is the exact structuring of the debt piece of the transaction that we are thinking of on Organon?",
+          "speaker": "Ashutosh Kumar Jha"
+        },
+        {
+          "quote": "So first of all, when I spoke about the cost of debt, it is the weighted average cost of debt of Organon.",
+          "speaker": "Jayashree Satagopan"
+        },
+        {
+          "quote": "Secondly, the NCDs that we issued now is not part of transaction financing.",
+          "speaker": "Jayashree Satagopan"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "risks": [
+    {
+      "id": "r1",
+      "text": "The US business performance was impacted by lenalidomide erosion during Q2 FY27.",
+      "evidence": [
+        {
+          "quote": "Overall, the US business reported sales of USD455 million for the quarter, declining by 8.2%. This decline is largely due to lenalidomide erosion.",
+          "speaker": "Richard Ascroft"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "sources": [
+    {
+      "kind": "exchange_filing",
+      "exchange": "NSE",
+      "url": "https://nsearchives.nseindia.in/corporate/SUNPHARMA456_04112026191520_IntimationSE20261104EarningsCallTranscriptQ2FY27_Signed.pdf",
+      "filing_id": 281,
+      "note": ""
+    },
+    {
+      "kind": "exchange_filing",
+      "exchange": "BSE",
+      "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/fe431adc-0e1a-48ee-9c2b-b6e39cba04e4.pdf",
+      "filing_id": 311,
+      "note": "duplicate"
+    }
+  ],
+  "tone": {
+    "label": "positive",
+    "score": 0.6,
+    "rationale": "Sun Pharma delivered double-digit revenue growth and expanded gross margins while maintaining full-year guidance despite lenalidomide erosion in the US."
+  },
+  "meta": {
+    "model": "gemini-3.8-flash",
+    "prompt_version": "v3",
+    "chunk_count": 1,
+    "llm_calls": 2,
+    "cached_calls": 0,
+    "generated_at": "2026-11-27T11:03:34.682707Z",
+    "transcript_sha256": "569c8a6b13698023d9ff234b02d0ffd53031ef1ca2df41194b140925b20358b0",
+    "verification": {
+      "kept": 39,
+      "dropped": 2,
+      "flagged": 2,
+      "dropped_items": [
+        {
+          "section": "guidance",
+          "item": "Management expects full-year R&D spend to meet its guidance range of 6% to 7% due to a second-half ramp-up.",
+          "reason": "number(s) 6, 7 not in its evidence quotes (only elsewhere in the call)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "What drives the recent 6% volume growth in the India business and is it sustainable?",
+          "reason": "number(s) 6 not in its evidence quotes (only elsewhere in the call)"
+        }
+      ],
+      "flagged_items": [
+        {
+          "section": "segment_performance",
+          "item": "Global Innovative Medicine",
+          "reason": "segment name 'Global Innovative Medicine' not backed by its evidence (global)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "What are the commercialization and marketing plans for the licensed PCSK9 inhibitor outside the US and China?",
+          "reason": "term(s) guidance not in its evidence"
+        }
+      ]
+    },
+    "tokens": {
+      "prompt": 18515,
+      "output": 11182,
+      "thinking": 4516,
+      "total": 34213
+    },
+    "thinking_levels": {
+      "map": "low",
+      "reduce": "medium"
+    },
+    "duration_seconds": 67.3,
+    "models_used": [
+      "gemini-3.6-flash"
+    ],
+    "calls": [
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 11282,
+          "output": 6750,
+          "thinking": 0,
+          "total": 18032
+        },
+        "fallback_reason": ""
+      },
+      {
+        "step": "reduce",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 7233,
+          "output": 4432,
+          "thinking": 4516,
+          "total": 16181
+        },
+        "fallback_reason": ""
+      }
+    ]
+  }
+}

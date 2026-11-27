@@ -1,0 +1,784 @@
+{
+  "filing_id": 393,
+  "company": "Bharti Airtel Ltd",
+  "scrip_code": "532454",
+  "nse_symbol": "BHARTIARTL",
+  "quarter": "Q2 FY27",
+  "call_date": "2026-11-06",
+  "source": "NSE",
+  "source_url": "https://nsearchives.nseindia.in/corporate/BHARTIARTL_12112026172851_Airtel_Stx_Intimation.pdf",
+  "tldr": [
+    {
+      "text": "Bharti Airtel posted Q2 consolidated revenue of Rs. 60,900 Crores and EBITDAaL of Rs. 31,500 crores with a 51.7% margin.",
+      "based_on": [
+        "km1",
+        "km2",
+        "km3"
+      ],
+      "flags": []
+    },
+    {
+      "text": "India Mobile ARPU reached Rs. 271 supported by 1.2 million postpaid net additions, while Airtel Business revenue grew to about Rs. 5,800 Crores.",
+      "based_on": [
+        "seg2",
+        "seg5",
+        "km12"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Company plans to scale data center capacity to one gigawatt over the coming years while maintaining core business capex per guidance.",
+      "based_on": [
+        "g1",
+        "g2"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Higher entry-level smartphone prices dampened customer upgrades, and adverse weather in the Northeast hurt Bharti Hexacom customer continuity.",
+      "based_on": [
+        "r1",
+        "r2"
+      ],
+      "flags": []
+    }
+  ],
+  "management_commentary": [
+    {
+      "id": "mc1",
+      "text": "Bharti Airtel reported strong and consistent performance across its operations in India and Africa for the quarter.",
+      "evidence": [
+        {
+          "quote": "We delivered another quarter of strong and consistent performance across India and Africa.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc2",
+      "text": "The company attributes its sustained strong performance to improved execution, operational discipline, and continuous cost efficiencies through its War on Waste program.",
+      "evidence": [
+        {
+          "quote": "Our strong performance continues to be enabled by sharper execution, operational discipline, and continued cost efficiencies through War on Waste.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc3",
+      "text": "Fiber remains the primary focus for home broadband expansion as management considers it the best technology for long-term customer experience and retention.",
+      "evidence": [
+        {
+          "quote": "On FWA, see for us, fiber is the clear area where we are focusing. It is the heart and center of our home strategy.",
+          "speaker": "Shashwat Sharma"
+        },
+        {
+          "quote": "What we are seeing, it is globally and for our own customer base as well, fiber is the best experience, this is what leads to the stickiest customers, and the best value creation in the long term.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc4",
+      "text": "Management believes long-term mobile ARPU growth relies on implementing a rational pricing structure that monetizes data consumption more effectively.",
+      "evidence": [
+        {
+          "quote": "As I mentioned earlier, the long-term ARPU growth ultimately depends on a more rationale pricing structure where the industry is able to monetize the continued growth in data consumption more effectively.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc5",
+      "text": "Bharti Hexacom is focusing on driving high-quality home broadband customers primarily through fiber.",
+      "evidence": [
+        {
+          "quote": "what we have now clearly decided that we will drive quality customers, driven primarily through fiber.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc6",
+      "text": "The cohort of customers on voice-only plans is very small and expected to not significantly impact Bharti Hexacom's headline ARPU.",
+      "evidence": [
+        {
+          "quote": "I won't say too much because this cohort of people who are only on voice plans is very small, and it is coming down.",
+          "speaker": "Soumen Ray - Group Chief Financial Officer, Bharti Airtel Limited"
+        },
+        {
+          "quote": "So, this is a very small cohort, and my estimate is that it would not make a significant difference in the headline ARPU of Bharti Hexacom Limited.",
+          "speaker": "Soumen Ray - Group Chief Financial Officer, Bharti Airtel Limited"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "guidance": [
+    {
+      "id": "g1",
+      "text": "Bharti Airtel plans to expand its data center capacity to one gigawatt over the next few years.",
+      "evidence": [
+        {
+          "quote": "We are progressing well on our ambition to build one gigawatt capacity over the next few years.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "g2",
+      "text": "Capex for the core business will continue as per guidance, while additional investments will be made to scale up new growth bets such as data centers and cloud capabilities.",
+      "evidence": [
+        {
+          "quote": "Manish, on capex, the core business will continue as per guidance. As you can appreciate, if there is a built-out strategy from 200- 250 megawatt to a gigawatt, we are dialing up our cloud capabilities. So, in some of these new growth bets, we will invest for growth for the future.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "segment_performance": [
+    {
+      "id": "seg1",
+      "segment": "Africa",
+      "notes": "Africa delivered sequential constant currency revenue growth of 6.7% and accounts for about 30.5% of group revenues.",
+      "evidence": [
+        {
+          "quote": "Africa delivered yet another solid performance with constant currency revenue growth of 6.7% sequentially.",
+          "speaker": "Soumen Ray"
+        },
+        {
+          "quote": "Africa now accounts for about 30.5% of our revenues",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg2",
+      "segment": "India Mobile",
+      "notes": "India Mobile achieved strong growth through portfolio premiumization, delivering ARPU of Rs. 271 for Q2 FY27 and adding 1.2 million postpaid net customers.",
+      "evidence": [
+        {
+          "quote": "India Mobile delivered another quarter of strong growth, underpinned by continued portfolio premiumization.",
+          "speaker": "Soumen Ray"
+        },
+        {
+          "quote": "ARPU for the quarter came in at Rs.271, up from 264, benefited by one extra day in the quarter as well.",
+          "speaker": "Shashwat Sharma"
+        },
+        {
+          "quote": "Our post-paid segment delivered yet another quarter of solid performance, with the highest ever net ads of 1.2 million.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg3",
+      "segment": "Homes",
+      "notes": "Homes delivered 670,000 net customer additions in Q2, backed by its convergence strategy.",
+      "evidence": [
+        {
+          "quote": "Homes maintained its growth momentum, aided by our convergence strategy.",
+          "speaker": "Soumen Ray"
+        },
+        {
+          "quote": "In homes, we delivered net adds of 670,000.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg4",
+      "segment": "Digital TV",
+      "notes": "Digital TV lost over 4 lakh customers in Q2 due to the DTH business, while IPTV adoption remained strong.",
+      "evidence": [
+        {
+          "quote": "Digital TV, we lost over 4 lakh customers during the quarter led by the DTH business, while our IPTV adoption continues to remain strong.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg5",
+      "segment": "Airtel Business",
+      "notes": "Airtel Business revenue reached about Rs. 5,800 Crores, growing 3.8% sequentially and 11.4% year-on-year.",
+      "evidence": [
+        {
+          "quote": "Airtel business revenues came in at about Rs.5,800 Crores, growing 3.8% sequentially and 11.4% over last year same quarter.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg6",
+      "segment": "Bharti Hexacom Mobile",
+      "notes": "Bharti Hexacom ended Q2 with a mobile customer base of 29 million, adding 48,000 smartphone customers and recording an ARPU of Rs. 264.",
+      "evidence": [
+        {
+          "quote": "We ended the quarter with mobile customer base of 29 million. Smartphone customer additions were strong at 48,000. ARPU for the quarter was Rs.264, which benefited, amongst other things, from one extra day in the quarter.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "segment name 'Bharti Hexacom Mobile' not backed by its evidence (bharti, hexacom)"
+      ]
+    }
+  ],
+  "key_metrics": [
+    {
+      "id": "km1",
+      "metric": "Consolidated revenue",
+      "value": "60,900 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "Consolidated revenue came in at about Rs.60,900 Crores, growing 4% sequentially.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km2",
+      "metric": "Consolidated EBITDAaL",
+      "value": "31,500 crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs",
+      "evidence": [
+        {
+          "quote": "Consolidated EBITDAaL came in at about Rs 31,500 crores, growing at about 5.5%.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km3",
+      "metric": "EBITDAaL margin",
+      "value": "51.7%",
+      "context": "",
+      "period": "Q2",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "EBITDAaL margin stood at 51.7%.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km4",
+      "metric": "Capex",
+      "value": "12,500 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "Capex for the quarter was about Rs.12,500 Crores, leading to a robust operating free cash flow, which is EBITDAaL minus capex, of over Rs.19,000 Crores.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km5",
+      "metric": "Operating free cash flow",
+      "value": "19,000 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "leading to a robust operating free cash flow, which is EBITDAaL minus capex, of over Rs.19,000 Crores.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km6",
+      "metric": "India EBITDAaL, excluding passive infra",
+      "value": "20,400 crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "India EBITDAaL, excluding passive infra, came in at over Rs.20,400 crores, growing 4%.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km7",
+      "metric": "India Capex",
+      "value": "7,430 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "Capex for the quarter was Rs.7,430 Crores.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'India Capex' not backed by its evidence (india)"
+      ]
+    },
+    {
+      "id": "km8",
+      "metric": "Consolidated Net debt to EBITDAaL",
+      "value": "0.70",
+      "context": "",
+      "period": "Q2",
+      "unit": "",
+      "evidence": [
+        {
+          "quote": "Our consolidated Net debt to EBITDAaL improved to about 0.70, with India excluding passive now below 1, at 0.96.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km9",
+      "metric": "Airtel Finance monthly loan disbursement run rate",
+      "value": "770 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "Airtel Finance, the storefront of our financial services business, continues to scale strong with monthly loan disbursement run rate now, about Rs.770 Crores.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km10",
+      "metric": "Airtel Payments Bank monthly transacting users",
+      "value": "125 million",
+      "context": "",
+      "period": "Q2",
+      "unit": "",
+      "evidence": [
+        {
+          "quote": "It ended Q2 with monthly transacting users of over 125 million.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'Airtel Payments Bank monthly transacting users' not backed by its evidence (airtel, payments, bank)"
+      ]
+    },
+    {
+      "id": "km11",
+      "metric": "Airtel Payments Bank Annualized revenue run rate",
+      "value": "3,500 crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "Annualized revenue run rate is now over Rs.3,500 crores, growing at 9% year-on-year.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'Airtel Payments Bank Annualized revenue run rate' not backed by its evidence (airtel, payments, bank)"
+      ]
+    },
+    {
+      "id": "km12",
+      "metric": "ARPU",
+      "value": "271",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "ARPU for the quarter came in at Rs.271, up from 264, benefited by one extra day in the quarter as well.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km13",
+      "metric": "Bharti Hexacom revenue",
+      "value": "2,580 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "We delivered strong performance with revenue of over Rs.2,580 Crores, growing at about 2.9% sequentially.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'Bharti Hexacom revenue' not backed by its evidence (bharti, hexacom)"
+      ]
+    },
+    {
+      "id": "km14",
+      "metric": "Bharti Hexacom EBITDAaL",
+      "value": "1,250 Crores",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "EBITDAaL for the quarter came in at over Rs.1,250 Crores with a margin of 48.6%.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'Bharti Hexacom EBITDAaL' not backed by its evidence (bharti, hexacom)"
+      ]
+    },
+    {
+      "id": "km15",
+      "metric": "Bharti Hexacom ARPU",
+      "value": "264",
+      "context": "",
+      "period": "Q2",
+      "unit": "Rs.",
+      "evidence": [
+        {
+          "quote": "ARPU for the quarter was Rs.264, which benefited, amongst other things, from one extra day in the quarter.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "metric name 'Bharti Hexacom ARPU' not backed by its evidence (bharti, hexacom)"
+      ]
+    }
+  ],
+  "notable_qa": [
+    {
+      "id": "qa1",
+      "question": "Piyush Choudhary inquired about the contribution of pricing interventions (such as plan changes) to mobile ARPU growth and asked if rising AI traffic would require increased uplink capacity and capex.",
+      "answer": "Shashwat Sharma stated that prepaid pricing adjustments played out in Q2 while other levers continue to drive ARPU growth. AI traffic is currently very small on the network, so uplink expansion is not requiring substantial capex at this stage, though capabilities are being built.",
+      "asked_by": "Piyush Choudhary (HSBC)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "On ARPU, can you share what proportion of increase sequentially came from the adjustment to product offering like discontinuation of your 299 plan and what is driven by premiumization factors and do we see, kind of, residual impact coming in Q3 and how much would that be?",
+          "speaker": "Piyush Choudhary"
+        },
+        {
+          "quote": "Do you think Airtel would also need to strengthen its uplink capacity, and any capex implications when you strengthen the uplink capacity?",
+          "speaker": "Piyush Choudhary"
+        },
+        {
+          "quote": "Overall, the intervention that we have taken on pricing on prepaid ladder in Q2 has already, kind of, played out and now we are looking at all the other levers forward in terms of continuing to grow ARPU steadily over the coming quarters.",
+          "speaker": "Shashwat Sharma"
+        },
+        {
+          "quote": "Look, today, the AI traffic on our networks is very, very small and it will grow. We are watching this space very carefully, you are right about the fact that AI traffic requires much higher uplink, and we are building all capabilities as well as the investment needed to sustain this growth of capabilities required here, but at this point of time, it is not substantial, it is too small and as required, we will keep investing on this space.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": [
+        "fuzzy quote match (99%)"
+      ]
+    },
+    {
+      "id": "qa2",
+      "question": "Manish Adukia asked about the rationale for scaling back FWA-led expansion, the scope for fixing industry pricing architecture, and future capex direction across core and new businesses.",
+      "answer": "Shashwat Sharma clarified that fiber remains the core focus for customer experience while FWA acts as an interim solution. Soumen Ray noted core capex will follow guidance while investments will be made to scale data centers and cloud capabilities.",
+      "asked_by": "Manish Adukia (Goldman Sachs)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Two questions there: one, is this, like, a short-term measure and over time you expect to scale it back up again? Two, is this a function of your expectation of what the TAM or the depth of the profit pool would look like for this particular sub-sector of FWA?",
+          "speaker": "Manish Adukia"
+        },
+        {
+          "quote": "On FWA, see for us, fiber is the clear area where we are focusing. It is the heart and center of our home strategy.",
+          "speaker": "Shashwat Sharma"
+        },
+        {
+          "quote": "Manish, on capex, the core business will continue as per guidance. As you can appreciate, if there is a built-out strategy from 200- 250 megawatt to a gigawatt, we are dialing up our cloud capabilities.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa3",
+      "question": "Gaurav Malhotra asked if higher smartphone prices have impacted 2G to 4G and 4G to 5G upgrades.",
+      "answer": "Shashwat Sharma noted entry-level smartphone shipments slowed due to higher prices, but the expanding refurbished market is supporting upgrades; 4G to 5G upgrades remain unaffected as most new shipments are 5G.",
+      "asked_by": "Gaurav Malhotra (Axis Capital)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "First of all, given the kind of price increase in smartphones that we have seen, have we started to see impact of this on the whole 2G to 4G upgrade cycle and maybe from 4G to, say, 5G smartphone cycle?",
+          "speaker": "Gaurav Malhotra"
+        },
+        {
+          "quote": "Gaurav, we have seen some softness in customer upgrades. I think entry-level smartphone prices have gone up substantially, and shipments have slowed; however, one other thing we are seeing also is, in India there is a very strong refurbished phones market, which is expanding, and is supporting the smartphone upgrades at the entry level.",
+          "speaker": "Shashwat Sharma"
+        },
+        {
+          "quote": "As of now, no, because almost 92-93% of all new shipments of smartphones are 5G now, so that shift on the OEM side is also helping.",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa4",
+      "question": "Sanjesh Jain asked about drivers behind postpaid subscriber additions, data center expansion strategies including GPU-as-a-Service, gross debt plans, and tax provisions.",
+      "answer": "Shashwat Sharma explained that postpaid growth is backed by value proposition enhancements. Gopal Vittal stated that data center investments center on colocation and edge facilities, with GPU offerings under study. Soumen Ray confirmed gross debt will trend down and tax provision rates will remain steady.",
+      "asked_by": "Sanjesh Jain (ICICI Securities)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "First, on the wireless business, we have seen a 1 million postpaid addition in previous quarter and 1.2 in this quarter, which is significantly more than what we were adding earlier at 0.8, almost a 50% rise there, how much is it aided by our Fast Lane or our priority service and do you think these numbers are sustainable?",
+          "speaker": "Sanjesh Jain"
+        },
+        {
+          "quote": "Gross debt, you will see directionally coming down, opportunistically, basis the country and the operations.",
+          "speaker": "Soumen Ray"
+        },
+        {
+          "quote": "On taxes, yes, you could take the current run rates as the going-forward run rates for tax provisions and payments.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa6",
+      "question": "Saurabh Handa asked if Bharti Hexacom's mobile subscriber decline was due to pricing interventions and weather, and queried the ARPU flow-through from postpaid tariff changes.",
+      "answer": "Soumen Ray confirmed pricing interventions cause temporary churn and adverse weather in the Northeast severely impacted subscriber continuity in Q2, while postpaid pricing changes should largely flow through to ARPU.",
+      "asked_by": "Saurabh Handa (Citi)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "The increase in churn, would this largely be due to tariff intervention and, also seasonality, and therefore, should this normalize from the current quarter?",
+          "speaker": "Saurabh Handa"
+        },
+        {
+          "quote": "Well, as all of us know, we have been in this industry for some time, whenever there is a pricing intervention, there is a temporary impact on customer continuity, so, that is given.",
+          "speaker": "Soumen Ray"
+        },
+        {
+          "quote": "the reason we are more negative is because of very adverse weather impacts primarily in Northeast, which impacted continuity very badly in the last quarter",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": [
+        "term(s) ARPU not in its evidence"
+      ]
+    },
+    {
+      "id": "qa7",
+      "question": "Asked about expected ARPU impact from voice-only plans and the difference between reported and cash capex for Hexacom.",
+      "answer": "Voice-only plans represent a very small cohort that will not make a significant difference to headline ARPU; management will circle back regarding the capex difference.",
+      "asked_by": "Aditya Bansal (Motilal Oswal)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "So, given that minimum recharge or voice-only plans have been launched, like any quantification in terms of the ARPU that we can expect for Hexacom given that we talked about slightly inferior mix versus Bharti?",
+          "speaker": "Aditya Bansal (analyst, Motilal Oswal)"
+        },
+        {
+          "quote": "So, this is a very small cohort, and my estimate is that it would not make a significant difference in the headline ARPU of Bharti Hexacom Limited.",
+          "speaker": "Soumen Ray - Group Chief Financial Officer, Bharti Airtel Limited"
+        },
+        {
+          "quote": "Reported and cash capex. I do not have a ready answer for you, Aditya. Allow me to circle back to you on this one.",
+          "speaker": "Soumen Ray - Group Chief Financial Officer, Bharti Airtel Limited"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "risks": [
+    {
+      "id": "r1",
+      "text": "Entry-level smartphone prices have increased substantially, leading to a slowdown in shipments and softness in customer upgrades.",
+      "evidence": [
+        {
+          "quote": "Gaurav, we have seen some softness in customer upgrades. I think entry-level smartphone prices have gone up substantially, and shipments have slowed",
+          "speaker": "Shashwat Sharma"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "r2",
+      "text": "Adverse weather events in the Northeast negatively impacted customer continuity and subscriber additions for Bharti Hexacom in Q2.",
+      "evidence": [
+        {
+          "quote": "the reason we are more negative is because of very adverse weather impacts primarily in Northeast, which impacted continuity very badly in the last quarter, and we are all aware of the unfortunate weather events that happened in that area.",
+          "speaker": "Soumen Ray"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "sources": [
+    {
+      "kind": "exchange_filing",
+      "exchange": "NSE",
+      "url": "https://nsearchives.nseindia.in/corporate/BHARTIARTL_12112026172851_Airtel_Stx_Intimation.pdf",
+      "filing_id": 393,
+      "note": ""
+    },
+    {
+      "kind": "exchange_filing",
+      "exchange": "BSE",
+      "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/1ff3e14f-7e97-4074-89c7-049408721c5e.pdf",
+      "filing_id": 423,
+      "note": "duplicate"
+    }
+  ],
+  "tone": {
+    "label": "positive",
+    "score": 0.75,
+    "rationale": "Bharti Airtel delivered strong financial performance across India and Africa with sequential revenue growth, robust EBITDAaL margins, and record postpaid subscriber additions despite entry-level device cost pressures."
+  },
+  "meta": {
+    "model": "gemini-3.8-flash",
+    "prompt_version": "v3",
+    "chunk_count": 2,
+    "llm_calls": 3,
+    "cached_calls": 0,
+    "generated_at": "2026-11-27T10:58:54.047964Z",
+    "transcript_sha256": "7494f6f8c39e603eb661db70ccc35d9172d04fa94ff4c75fa9f020a1788b03ef",
+    "verification": {
+      "kept": 41,
+      "dropped": 1,
+      "flagged": 9,
+      "dropped_items": [
+        {
+          "section": "notable_qa",
+          "item": "Sachin Salgaonkar inquired about data center capacity allocation, funding structure for scaling to 1 gigawatt, chip buyi",
+          "reason": "number(s) 1 not in its evidence quotes (only elsewhere in the call)"
+        }
+      ],
+      "flagged_items": [
+        {
+          "section": "segment_performance",
+          "item": "Bharti Hexacom Mobile",
+          "reason": "segment name 'Bharti Hexacom Mobile' not backed by its evidence (bharti, hexacom)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "India Capex",
+          "reason": "metric name 'India Capex' not backed by its evidence (india)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Airtel Payments Bank monthly transacting users",
+          "reason": "metric name 'Airtel Payments Bank monthly transacting users' not backed by its evidence (airtel, payments, bank)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Airtel Payments Bank Annualized revenue run rate",
+          "reason": "metric name 'Airtel Payments Bank Annualized revenue run rate' not backed by its evidence (airtel, payments, bank)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Bharti Hexacom revenue",
+          "reason": "metric name 'Bharti Hexacom revenue' not backed by its evidence (bharti, hexacom)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Bharti Hexacom EBITDAaL",
+          "reason": "metric name 'Bharti Hexacom EBITDAaL' not backed by its evidence (bharti, hexacom)"
+        },
+        {
+          "section": "key_metrics",
+          "item": "Bharti Hexacom ARPU",
+          "reason": "metric name 'Bharti Hexacom ARPU' not backed by its evidence (bharti, hexacom)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "Piyush Choudhary inquired about the contribution of pricing interventions (such as plan changes) to mobile ARPU growth a",
+          "reason": "fuzzy quote match (99%)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "Saurabh Handa asked if Bharti Hexacom's mobile subscriber decline was due to pricing interventions and weather, and quer",
+          "reason": "term(s) ARPU not in its evidence"
+        }
+      ]
+    },
+    "tokens": {
+      "prompt": 24192,
+      "output": 13349,
+      "thinking": 3217,
+      "total": 40758
+    },
+    "thinking_levels": {
+      "map": "low",
+      "reduce": "medium"
+    },
+    "duration_seconds": 65.4,
+    "models_used": [
+      "gemini-3.6-flash"
+    ],
+    "calls": [
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 15093,
+          "output": 5615,
+          "thinking": 0,
+          "total": 20708
+        },
+        "fallback_reason": ""
+      },
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 2216,
+          "output": 968,
+          "thinking": 0,
+          "total": 3184
+        },
+        "fallback_reason": ""
+      },
+      {
+        "step": "reduce",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 6883,
+          "output": 6766,
+          "thinking": 3217,
+          "total": 16866
+        },
+        "fallback_reason": ""
+      }
+    ]
+  }
+}

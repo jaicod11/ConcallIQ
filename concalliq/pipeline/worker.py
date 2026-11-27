@@ -19,9 +19,16 @@ How it stays simple and safe:
     extraction carry on); filings wait as EXTRACTED. A filing the daily request budget can't
     fit today waits until the budget resets (the summarize stage says when).
   - A summary a fallback model wrote is queued for an upgrade (see summarize/service.py);
-    the worker redoes it with the primary model when it's due, then publishes summary_updated.
+    the worker redoes it with a better model when it's due, then publishes summary_updated.
     New summaries come first: upgrades only run while no new transcript waits to be
     summarised, so an upgrade never spends the budget a new transcript needs.
+  - An outage is found once, not once per company. When an upgrade finds every model it may
+    use unavailable (503s after the retries), every upgrade waits until the stage expects the
+    primary back: they need the same models (at worst one waits longer than it had to). New
+    summaries carry on, since they may fall back to any model. And LLM
+    steps take turns across workers (`_llm_turn`), re-checking the pause once it's their
+    turn: a worker that queued behind a failing call must not spend requests finding the
+    same outage. (On 27 Nov 2026 six upgrades each spent 2 requests on the same 503.)
 """
 
 import asyncio
@@ -96,7 +103,11 @@ class Worker:
         self._tasks: list[asyncio.Task[None]] = []
         self._busy: set[asyncio.Task[None]] = set()
         self._stopping = False
-        self._llm_paused_until: datetime | None = None
+        self._llm_paused_until: datetime | None = None  # no model answers: no LLM work
+        self._upgrades_paused_until: datetime | None = None  # the primary is out: no upgrades
+        # One LLM step at a time across workers (the summarize stage serialises them anyway);
+        # holding it, a step re-checks the pauses before it spends a request.
+        self._llm_turn = asyncio.Lock()
         # filing id -> when the daily budget lets it be summarised (in memory: after a
         # restart the filing is simply planned again, which costs no request)
         self._budget_wait: dict[int, datetime] = {}
@@ -185,6 +196,14 @@ class Worker:
     def llm_paused(self) -> bool:
         return self._llm_paused_until is not None and self._now() < self._llm_paused_until
 
+    def upgrades_paused(self) -> bool:
+        """Upgrades wait: no model answers at all, or an upgrade just found the models it may
+        use unavailable and the primary isn't expected back yet."""
+        if self.llm_paused():
+            return True
+        until = self._upgrades_paused_until
+        return until is not None and self._now() < until
+
     def is_ready(self, filing: Filing) -> bool:
         """Due for its next step: past any backoff, and not waiting for the LLM (paused after
         an outage, or until the daily budget resets)."""
@@ -202,7 +221,7 @@ class Worker:
         companies: set[int] = set()
         active = await self._repo.list_filings(statuses=ACTIVE_STATUSES, limit=100_000)
         companies.update(f.company_id for f in active if self.is_ready(f))
-        if not self.llm_paused() and not await self._summaries_waiting():
+        if not self.upgrades_paused() and not await self._summaries_waiting():
             for upgrade in await self._repo.list_due_summary_upgrades(self._now()):
                 filing = await self._repo.get_filing(upgrade.filing_id)
                 if filing is not None:
@@ -268,11 +287,14 @@ class Worker:
             await self._link_audio_recordings(filing.id)
         else:
             summarize_report = SummarizeReport()
-            await self._summarize.summarize(filing, summarize_report)
+            async with self._llm_turn:
+                if self.llm_paused():  # the call before this one just found an outage
+                    return False
+                await self._summarize.summarize(filing, summarize_report)
+                if summarize_report.api_unavailable:
+                    self._pause_llm()
             failures = summarize_report.failures
             self._budget_wait.update(summarize_report.postponed)
-            if summarize_report.api_unavailable:
-                self._pause_llm()
         after = await self._snapshot(company)
         await self._publish_changes(company, before, after)
         for failure in failures:
@@ -293,7 +315,7 @@ class Worker:
         return any(self.is_ready(filing) for filing in extracted)
 
     async def _run_due_upgrades(self, company: Company) -> None:
-        if self.llm_paused() or await self._summaries_waiting():
+        if self.upgrades_paused() or await self._summaries_waiting():
             return
         for upgrade in await self._repo.list_due_summary_upgrades(self._now()):
             filing = await self._repo.get_filing(upgrade.filing_id)
@@ -303,12 +325,17 @@ class Worker:
                 await self._repo.clear_summary_upgrade(filing.id)
                 continue
             if not await self._upgrade(filing, company, upgrade.reason):
-                return  # the primary is still out: the others would fail the same way
+                return  # its models are out (or no budget): the others would fail the same way
 
     async def _upgrade(self, filing: Filing, company: Company, why: str) -> bool:
-        """Redo one summary with the primary model. True if it was replaced."""
+        """Redo one summary with a better model. True if it was replaced."""
         report = SummarizeReport()
-        await self._summarize.upgrade(filing, report)
+        async with self._llm_turn:
+            if self.upgrades_paused():  # the upgrade before this one just found an outage
+                return False
+            await self._summarize.upgrade(filing, report)
+            if report.api_unavailable:
+                await self._pause_upgrades(filing.id)
         if report.summarized:
             [summary] = report.summarized
             self._bus.publish(
@@ -354,6 +381,16 @@ class Worker:
     def _pause_llm(self) -> None:
         self._llm_paused_until = self._now() + self._llm_pause
         log.warning("summarize_paused", until=self._llm_paused_until.isoformat())
+
+    async def _pause_upgrades(self, filing_id: int) -> None:
+        """The models this upgrade may use are out: the others would fail the same way, so
+        they all wait until the stage expects the primary back (the time it re-queued this
+        upgrade for)."""
+        upgrade = await self._repo.get_summary_upgrade(filing_id)
+        self._upgrades_paused_until = (
+            upgrade.due_at if upgrade is not None else self._now() + self._llm_pause
+        )
+        log.warning("upgrades_paused", until=self._upgrades_paused_until.isoformat())
 
     # ------------------------------------------------------------------ events
 

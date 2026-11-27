@@ -2,7 +2,7 @@ import logging
 import subprocess
 import sys
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -12,8 +12,9 @@ import structlog
 from typer.testing import CliRunner
 
 from concalliq import __version__
-from concalliq.__main__ import app
+from concalliq.__main__ import app, upgrade_order
 from concalliq.config import get_settings
+from concalliq.models import SummaryUpgrade
 from tests.factories import load_fixture
 
 runner = CliRunner()
@@ -225,3 +226,14 @@ def test_summarize_plan_shows_budget_and_models_without_an_api_key(
 def test_run_is_listed_in_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert "run " in result.output and "one process" in result.output
+
+
+def test_plan_takes_upgrades_earliest_due_first() -> None:
+    """--plan simulates the queue as `watch` runs it, so a deferred upgrade comes last."""
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    queued = {
+        73: SummaryUpgrade(filing_id=73, due_at=now + timedelta(hours=22), reason="deferred"),
+        130: SummaryUpgrade(filing_id=130, due_at=now + timedelta(hours=1), reason="503"),
+        14: SummaryUpgrade(filing_id=14, due_at=now + timedelta(hours=1), reason="503"),
+    }
+    assert upgrade_order([73, 130, 14, 5, 14], queued, now) == [5, 14, 130, 73]

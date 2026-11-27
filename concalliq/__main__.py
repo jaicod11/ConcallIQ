@@ -2,6 +2,7 @@
 
 import asyncio
 import signal
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -21,6 +22,7 @@ from concalliq.models import (
     Filing,
     FilingStatus,
     LLMBudgetStatus,
+    SummaryUpgrade,
     utcnow,
 )
 from concalliq.pipeline import EventType, open_pipeline
@@ -343,16 +345,18 @@ async def _plan_summaries(settings: Settings, filing_ids: list[int]) -> None:
         new = [f for f in filings if f.status is FilingStatus.EXTRACTED]
         redo = [f for f in filings if f.status is FilingStatus.SUMMARIZED]
         if not filing_ids:  # what `watch` would also upgrade (written by another model)
+            now = utcnow()
             redo_ids = await repo.list_summaries_not_written_by(settings.gemini_model)
-            redo_ids += [u.filing_id for u in await repo.list_due_summary_upgrades(utcnow())]
-            redo = [f for f in [await repo.get_filing(i) for i in sorted(set(redo_ids))] if f]
+            redo_ids += [u.filing_id for u in await repo.list_due_summary_upgrades(now)]
+            ordered = upgrade_order(redo_ids, await repo.list_summary_upgrades(), now)
+            redo = [f for f in [await repo.get_filing(i) for i in ordered] if f]
         _print_budget(await service.budget_status())
         plans = await service.plan(new, upgrades=redo)  # new ones first, as the worker does
         new_plans = [p for p in plans if not p.upgrade]
         upgrade_plans = [p for p in plans if p.upgrade]
         typer.echo(f"\nNew summaries ({len(new_plans)}):")
         _print_plans(new_plans)
-        typer.echo(f"\nUpgrades to {settings.gemini_model} ({len(upgrade_plans)}):")
+        typer.echo(f"\nUpgrades to a better model ({len(upgrade_plans)}):")
         _print_plans(upgrade_plans)
         typer.echo("\n(no API call was made)")
     finally:
@@ -373,6 +377,14 @@ def _print_budget(budgets: list[LLMBudgetStatus]) -> None:
             f"  {status.model:24} {status.used:>3}/{status.limit} used "
             f"({status.failed} failed), {status.plannable} plannable"
         )
+
+
+def upgrade_order(
+    filing_ids: Iterable[int], queued: Mapping[int, SummaryUpgrade], now: datetime
+) -> list[int]:
+    """Upgrades in the order `watch` takes them: earliest due first. A summary with no queued
+    upgrade yet gets one at startup, due right away."""
+    return sorted(set(filing_ids), key=lambda i: (queued[i].due_at if i in queued else now, i))
 
 
 def _print_plans(plans: list[SummaryPlan]) -> None:

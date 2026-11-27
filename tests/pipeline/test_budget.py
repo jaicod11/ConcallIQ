@@ -16,7 +16,12 @@ from concalliq.summarize.budget import CallBudget
 from concalliq.summarize.llm import ResponseCache
 from concalliq.summarize.prompts import MAP_SYSTEM
 from concalliq.summarize.service import SummarizeService
-from tests.factories import FakeExchangeClient, make_discovered_filing
+from tests.factories import (
+    FakeExchangeClient,
+    make_company,
+    make_discovered_filing,
+    make_summary,
+)
 from tests.pipeline.helpers import of_type
 from tests.summarize.gemini_stub import (
     LITE,
@@ -57,10 +62,16 @@ async def extracted(repo: Repository, company: Company, tag: str) -> Filing:
 
 
 def make_worker(
-    settings: Settings, repo: Repository, clock: Clock, sdk: ModelsByName, bus: EventBus
+    settings: Settings,
+    repo: Repository,
+    clock: Clock,
+    sdk: ModelsByName,
+    bus: EventBus,
+    *,
+    daily_limit: int = 5,
 ) -> Worker:
     # Primary: 5 requests a day, lite: 3; one of each kept back for retries.
-    calls = CallBudget(repo, daily_limit=5, limits={LITE: 3}, reserve=1, now=clock)
+    calls = CallBudget(repo, daily_limit=daily_limit, limits={LITE: 3}, reserve=1, now=clock)
     llm = gemini_client(sdk, fallbacks=[LITE], clock=clock, budget=calls)
     summarize = SummarizeService(
         repo,
@@ -152,3 +163,63 @@ async def test_failed_calls_use_up_the_budget_too(
     assert (usage[PRIMARY].ok_calls, usage[PRIMARY].failed_calls) == (0, 5)
     assert usage[LITE].ok_calls == 2  # map + reduce on the fallback
     assert [model for model in sdk.models_called()].count(PRIMARY) == 5  # never a 6th
+
+
+async def summarized_by_lite(
+    repo: Repository, company: Company, tag: str, due_at: datetime
+) -> Filing:
+    """A SUMMARIZED filing whose summary the fallback wrote, its upgrade due at `due_at`."""
+    filing = await extracted(repo, company, tag)
+    summary = make_summary(filing.id)
+    meta = summary.meta.model_copy(update={"model": LITE, "models_used": [LITE]})
+    await repo.save_summary(summary.model_copy(update={"meta": meta}), "md")
+    filing = await repo.transition(filing.id, FilingStatus.SUMMARIZED)
+    await repo.schedule_summary_upgrade(filing.id, due_at=due_at, reason="written by lite")
+    return filing
+
+
+async def test_an_outage_one_upgrade_finds_holds_back_the_others_without_a_request(
+    settings: Settings, repo: Repository, company: Company
+) -> None:
+    """27 Nov 2026: the primary answered 503 and every company's upgrade spent its own
+    requests finding that out. Now the first upgrade's outage holds back the others (two
+    workers, so one was already waiting for its turn) until the primary is expected back."""
+    other = await repo.upsert_company(
+        make_company(
+            name="Tata Consultancy Services Ltd",
+            nse_symbol="TCS",
+            bse_scrip_code="532540",
+            isin="INE467B01029",
+        )
+    )
+    clock = Clock(NOW)
+    sdk = ModelsByName({PRIMARY: overloaded(), LITE: gemini_answers})
+    worker = make_worker(settings, repo, clock, sdk, EventBus(), daily_limit=20)
+    upgrades = [
+        await summarized_by_lite(repo, company, "a", NOW),
+        await summarized_by_lite(repo, other, "b", NOW),
+    ]
+
+    await worker.start()
+    assert await worker.sweep() == 2  # both companies have an upgrade due
+    await worker.drain()
+
+    assert sdk.models_called() == [PRIMARY] * 3  # one map call's 3 attempts, then no more
+    assert worker.upgrades_paused() and not worker.llm_paused()  # new summaries may fall back
+    for filing in upgrades:
+        summary = await repo.get_summary(filing.id)
+        assert summary is not None and summary.meta.models_used == [LITE]  # kept meanwhile
+
+    # The stage expects the primary back after SUMMARY_UPGRADE_RETRY_MINUTES (60).
+    clock.advance(minutes=59)
+    assert await worker.sweep() == 0
+    clock.advance(minutes=2)
+    sdk.behaviour[PRIMARY] = gemini_answers
+    assert await worker.sweep() == 2
+    await worker.drain()
+    await worker.stop()
+
+    for filing in upgrades:
+        summary = await repo.get_summary(filing.id)
+        assert summary is not None and summary.meta.models_used == [PRIMARY]
+        assert await repo.get_summary_upgrade(filing.id) is None

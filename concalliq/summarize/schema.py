@@ -9,9 +9,9 @@ Fields are plain strings with "" defaults (not optional/null) to keep the JSON s
 for structured output.
 """
 
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from concalliq.models import (
     Evidence,
@@ -40,6 +40,18 @@ class ReduceOutput(MapOutput):
 
     tldr: list[TldrLine] = Field(default_factory=list)
     tone: Tone
+
+    @model_validator(mode="after")
+    def _has_items(self) -> Self:
+        """Every section defaults to [], so an answer with only the TL;DR and tone passes the
+        schema. gemini-3.6-flash under load answered exactly that once (27 Nov 2026, Sun
+        Pharma). Rejecting it sends this error back for the one retry, like invalid JSON."""
+        if not any(getattr(self, section) for section in SECTIONS):
+            raise ValueError(
+                "every section is empty: return the merged items of all six sections "
+                "(each with its id and evidence), not only the TL;DR and tone"
+            )
+        return self
 
 
 SECTIONS = (

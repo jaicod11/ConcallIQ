@@ -7,6 +7,7 @@ Label styles seen in the real transcripts (and handled here):
   "Ankur Rudra – JP Morgan:"            name with firm
   "Shashwat Sharma – Managing Director and CEO (Airtel India), Bharti Airtel Limited"
   "Vaidehi Sharma – Moderator"          name + designation/role on its own line (Bharti Airtel)
+  "Soumen Ray - Group CFO, ... I won't"  that heading run into the text (seen once in Airtel's)
 How a paragraph start is accepted as a speaker label (to avoid "Sub:", "Note:", headings):
   - a role word (Moderator, Operator, Management, ...), or
   - a name from the participants list at the start of the transcript, or
@@ -286,6 +287,7 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
     in_list = {i for r in list_ranges for i in r}
     after_lists = list_ranges[0].stop if list_ranges else 0
     candidates = [None if i in in_list else _label_at_start(p) for i, p in enumerate(paragraphs)]
+    _find_run_in_headings(paragraphs, candidates, in_list)
     repeated = Counter(c[0].key for c in candidates if c is not None)
     # "<Name>'s opening remarks:" headings: an explicit speaker change, as strong as a label.
     headings: set[int] = set()
@@ -313,7 +315,9 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
         if _role_word(label) or _find_participant(label, participants):
             return True
         if len(label.key.split()) < 2:
-            return False  # single words ("Revenue:") need a role word or the participants list
+            # Single words ("Revenue:") need a role word or the participants list, or the
+            # moderator announcing exactly that name ("the line of Chintan from Autonomous").
+            return label.key in announced
         if label.organization and _COLON_LABEL.match(paragraphs[index]):
             return True  # "Neha Gupta – Sample Capital: ..." is the classic analyst label
         if repeated[label.key] >= 2 or _matches_any(label.key, announced):
@@ -385,6 +389,27 @@ def split_turns(paragraphs: list[str], *, company_name: str | None = None) -> Sp
         turns=turns,
         participants=participants,
     )
+
+
+def _find_run_in_headings(
+    paragraphs: list[str], candidates: list[tuple[Label, str] | None], in_list: set[int]
+) -> None:
+    """A heading the PDF ran into its paragraph ("Soumen Ray - Group Chief Financial Officer,
+    Bharti Airtel Limited I won't say too much ..." in Bharti Airtel's call): a paragraph that
+    starts with, word for word, a "Name – designation" heading standing on its own line
+    elsewhere in the transcript is that heading plus text. Fills in `candidates`."""
+    standalone = {
+        paragraphs[i]: candidate[0]
+        for i, candidate in enumerate(candidates)
+        if candidate is not None and not candidate[1] and _is_name_dash_detail(paragraphs[i])
+    }
+    for index, paragraph in enumerate(paragraphs):
+        if candidates[index] is not None or index in in_list:
+            continue
+        for heading, label in standalone.items():
+            if paragraph.startswith(heading + " "):
+                candidates[index] = (label, paragraph[len(heading) :].strip())
+                break
 
 
 def _resolve_short_name(

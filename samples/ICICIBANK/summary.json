@@ -1,0 +1,703 @@
+{
+  "filing_id": 73,
+  "company": "ICICI Bank Ltd",
+  "scrip_code": "532174",
+  "nse_symbol": "ICICIBANK",
+  "quarter": "Q2 FY27",
+  "call_date": "2026-10-17",
+  "source": "NSE",
+  "source_url": "https://nsearchives.nseindia.in/corporate/ICICI2022_23102026175603_NSEBSE23102026.pdf",
+  "tldr": [
+    {
+      "text": "Profit after tax reached 148.43 billion Rupees in Q2 FY27, while net interest income grew to ₹25,339 crore.",
+      "based_on": [
+        "km1",
+        "km2"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Total deposits increased 27.1% YoY and overall loan portfolio grew 30.0% YoY, with net NPA ratio standing at 0.30%.",
+      "based_on": [
+        "km4",
+        "km5",
+        "km6"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Net interest margin reached 4.18% in Q2 FY27 and is expected to moderate in Q3 FY27 before moving back up starting Q4 FY27.",
+      "based_on": [
+        "km3",
+        "g1"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Normalized credit costs are expected to stay up to 50 basis points.",
+      "based_on": [
+        "mc4",
+        "km15"
+      ],
+      "flags": []
+    }
+  ],
+  "management_commentary": [
+    {
+      "id": "mc1",
+      "text": "The bank focuses on driving risk-calibrated profitable growth, increasing market share, and maintaining a strong balance sheet while delivering sustainable returns to shareholders.",
+      "evidence": [
+        {
+          "quote": "Looking ahead, we see many opportunities to drive risk-calibrated profitable growth and grow market share across key segments. We remain focused on maintaining a strong balance sheet, prudent provisioning and healthy levels of capital while delivering sustainable and predictable returns to our shareholders.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc2",
+      "text": "The Indian economy remains resilient, supported by policymaker initiatives, while ICICI Bank focuses on growing profit before tax excluding treasury through a 360-degree customer-centric approach.",
+      "evidence": [
+        {
+          "quote": "The Indian economy continues to remain resilient as reflected by India's economic fundamentals, supported by the consistent actions and initiatives of the policymakers.",
+          "speaker": "Sandeep Batra"
+        },
+        {
+          "quote": "At ICICI Bank, our strategic focus continues to be on growing profit before tax excluding treasury through the 360-degree customer centric approach and by serving opportunities across ecosystems and micromarkets.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc3",
+      "text": "ICICI Bank views responsible AI deployment as an opportunity to simplify processes, strengthen operations, and add long-term value.",
+      "evidence": [
+        {
+          "quote": "We continue to see AI as an opportunity to strengthen the way we serve our customers and run our operations.",
+          "speaker": "Sandeep Batra"
+        },
+        {
+          "quote": "Our efforts in this area are guided by a clear approach to scaling its use responsibly, while creating long-term value for the Bank.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "mc4",
+      "text": "Normalized credit costs are projected to remain up to 50 basis points.",
+      "evidence": [
+        {
+          "quote": "Adjusted for all this, we would continue to believe that the credit cost would be upto 50 basis points.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "guidance": [
+    {
+      "id": "g1",
+      "text": "Net interest margins are expected to moderate further in Q3 FY27 due to an increased proportion of overseas assets and retail term deposits, before moving back up starting in Q4 FY27 based on current policy rates.",
+      "evidence": [
+        {
+          "quote": "The increase in proportion of the assets of overseas branches in the total assets and large sequential increase in the retail term deposit base have led to a moderation in margins, and the full impact would reflect in the third quarter, after which we expect the margins to start moving back up, even based on the current level of policy rates.",
+          "speaker": "Anindya Banerjee"
+        },
+        {
+          "quote": "The FCNR (B) deposits were raised during Q2. So, the full impact of this on the average balance sheet will come in Q3, and we will see a further moderation in margins, offset a little bit by the rate hike, which has already taken place. But then from Q4, I would expect margins to come back in a healthy way as these factors start to reverse out, even assuming that there are no further rate hikes.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": [
+        "term(s) NIM not in its evidence"
+      ]
+    },
+    {
+      "id": "g2",
+      "text": "The bank expects to deploy the remaining balance of its FCNR (B) deposits over the next two quarters.",
+      "evidence": [
+        {
+          "quote": "The other balance, we would deploy it over the next two quarters.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "segment_performance": [
+    {
+      "id": "seg1",
+      "segment": "Retail and Rural Loans",
+      "notes": "The retail and rural loan portfolio expanded by 14.8% year-on-year, with retail loans accounting for 43% of total loans including non-fund outstanding.",
+      "evidence": [
+        {
+          "quote": "The retail and rural loan book grew by 14.8% year-on-year. Including non-fund outstanding, the retail loan portfolio was 43% of the total portfolio.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg2",
+      "segment": "Mortgage loans",
+      "notes": "The mortgage portfolio grew by 15.3% year-on-year and 3.5% sequentially in Q2 FY27.",
+      "evidence": [
+        {
+          "quote": "Coming to the growth across retail and rural products, the mortgage portfolio grew by 15.3% year-on-year and 3.5% sequentially.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": [
+        "segment name 'Mortgage loans' not backed by its evidence (loans)"
+      ]
+    },
+    {
+      "id": "seg3",
+      "segment": "Personal loans",
+      "notes": "Personal loans expanded by 16.6% year-on-year and 4.7% sequentially.",
+      "evidence": [
+        {
+          "quote": "Personal loans grew by 16.6% year-on-year and 4.7% sequentially.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg4",
+      "segment": "Credit card portfolio",
+      "notes": "The credit card portfolio contracted by 9.7% year-on-year and 0.2% sequentially, primarily due to higher festive spends towards the end of Q2 in the previous year.",
+      "evidence": [
+        {
+          "quote": "The credit card portfolio declined by 9.7% year-on-year and 0.2% sequentially.",
+          "speaker": "Anindya Banerjee"
+        },
+        {
+          "quote": "The year-on-year decline in credit card portfolio is primarily due to higher festive spends towards the end of Q2 last year.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg5",
+      "segment": "Jewel loans",
+      "notes": "Jewel loans saw growth of 79.4% year-on-year and 4.5% sequentially, driven by a small base.",
+      "evidence": [
+        {
+          "quote": "Jewel loans grew by 79.4% year-on-year and 4.5% sequentially.",
+          "speaker": "Anindya Banerjee"
+        },
+        {
+          "quote": "I think the growth that you are seeing is largely from a much smaller base.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg6",
+      "segment": "Business banking",
+      "notes": "The business banking portfolio grew by 33.8% year-on-year and 11.1% sequentially.",
+      "evidence": [
+        {
+          "quote": "The business banking portfolio grew by 33.8% year-on-year and 11.1% sequentially.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "seg8",
+      "segment": "Vehicle loans",
+      "notes": "Vehicle loans grew by 7.8% year-on-year and 1.4% sequentially.",
+      "evidence": [
+        {
+          "quote": "Vehicle loans grew by 7.8% year-on-year and 1.4% sequentially.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "key_metrics": [
+    {
+      "id": "km1",
+      "metric": "profit after tax",
+      "value": "148.43",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "billion Rupees",
+      "evidence": [
+        {
+          "quote": "The profit after tax grew by 20.1% year-on-year to 148.43 billion Rupees in this quarter.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km2",
+      "metric": "Net interest income",
+      "value": "25,339",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "crore",
+      "evidence": [
+        {
+          "quote": "Net interest income grew by 17.7% year-on-year to ₹25,339 crore in Q2-2027",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km3",
+      "metric": "Net interest margin",
+      "value": "4.18%",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Net interest margin was 4.18% in Q2-2027 compared to 4.36% in Q1-2027.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km4",
+      "metric": "Total deposits",
+      "value": "27.1%",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Total deposits grew by 27.1% year-on-year and 11.8% sequentially at September 30, 2026.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km5",
+      "metric": "overall loan portfolio",
+      "value": "30.0%",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "The overall loan portfolio including the international branches portfolio grew by 30.0% year-on-year and 12.3% sequentially at September 30, 2026.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km6",
+      "metric": "net NPA ratio",
+      "value": "0.30%",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "The net NPA ratio was 0.30% at September 30, 2026 compared to 0.35% at June 30, 2026 and 0.39% at September 30, 2025.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km7",
+      "metric": "Standalone RoE",
+      "value": "16.6%",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "Standalone RoE was 16.6% in Q2-2027",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km8",
+      "metric": "Fee income",
+      "value": "7,795",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "crore",
+      "evidence": [
+        {
+          "quote": "Fee income grew by 20.1% year-on-year to ₹7,795 crore in Q2-2027",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km9",
+      "metric": "Core operating profit",
+      "value": "20,805",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "crore",
+      "evidence": [
+        {
+          "quote": "Core operating profit grew by 21.8% year-on-year to ₹20,805 crore in Q2-2027",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km10",
+      "metric": "Operating expenses",
+      "value": "12,811",
+      "context": "",
+      "period": "Q2-2027",
+      "unit": "crore",
+      "evidence": [
+        {
+          "quote": "Operating expenses grew by 8.5% year-on-year to ₹12,811 crore in Q2-2027",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km11",
+      "metric": "CET-1 ratio",
+      "value": "16.01%",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "CET-1 ratio was 16.01%, and total capital adequacy ratio was 16.68% at September 30, 2026",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km12",
+      "metric": "provisioning coverage ratio on non-performing loans",
+      "value": "75.0%",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "The provisioning coverage ratio on non-performing loans was 75.0% at September 30, 2026.",
+          "speaker": "Sandeep Bakhshi"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km13",
+      "metric": "gross FCNR (B) deposits",
+      "value": "18 billion",
+      "context": "",
+      "period": "",
+      "unit": "$",
+      "evidence": [
+        {
+          "quote": "The Bank has mobilised gross FCNR (B) deposits of about $18 billion, pursuant to Reserve Bank of India's swap facility",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km14",
+      "metric": "contingency provisions",
+      "value": "13,100",
+      "context": "",
+      "period": "September 30, 2026",
+      "unit": "crore",
+      "evidence": [
+        {
+          "quote": "The Bank continues to hold contingency provisions of ₹13,100 crore at September 30, 2026",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km15",
+      "metric": "normalized credit cost to advances",
+      "value": "50",
+      "context": "",
+      "period": "",
+      "unit": "basis points",
+      "evidence": [
+        {
+          "quote": "Adjusting for one-off corporate recoveries, standard asset provision on loans provided against FCNR (B) deposits and seasonality of KCC provisioning, the normalized credit cost to advances would be about 50 basis points.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "notable_qa": [
+    {
+      "id": "qa1",
+      "question": "Asked about the sustainability of corporate loan growth versus retail growth and the expected credit cost trends.",
+      "answer": "Management stated corporate growth reflects client demand across working capital, investment, and shift from markets, with lower corporate credit costs feeding into stable overall provision trends.",
+      "asked_by": "Mahrukh Adajania (Tara Capital)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Firstly, on the corporate growth, is it just temporary parking of FCNR funds? Or do we see corporate growth remaining high in the future quarters?",
+          "speaker": "Mahrukh Adajania"
+        },
+        {
+          "quote": "It is really a response to client demand and our view on pricing. Of course, as in any quarter, there is a mix of working capital drawals, short-term lending and long-term lending in the mix of the book growth.",
+          "speaker": "Anindya Banerjee"
+        },
+        {
+          "quote": "Adjusted for all this, we would continue to believe that the credit cost would be upto 50 basis points.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": [
+        "term(s) provision not in its evidence"
+      ]
+    },
+    {
+      "id": "qa2",
+      "question": "Inquired about trends in credit card and gold loan portfolios, plus the margin trajectory over the next few quarters.",
+      "answer": "Management noted seasonal and operational alignment factors for credit cards and gold loans, while margin moderation in Q3 is expected due to balance sheet changes before picking back up in Q4.",
+      "asked_by": "Nitin Aggarwal (Motilal Oswal)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "Where are we on that and when are we likely to see some recovery in credit card portfolio growth.",
+          "speaker": "Nitin Aggarwal"
+        },
+        {
+          "quote": "How should one look at the margins now for the next 1 quarter or 2 quarters?",
+          "speaker": "Nitin Aggarwal"
+        },
+        {
+          "quote": "The FCNR (B) deposits were raised during Q2. So, the full impact of this on the average balance sheet will come in Q3, and we will see a further moderation in margins, offset a little bit by the rate hike, which has already taken place. But then from Q4, I would expect margins to come back in a healthy way as these factors start to reverse out, even assuming that there are no further rate hikes.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa3",
+      "question": "Asked about overseas margin movements and the specific NIM impact of raising FCNR deposits.",
+      "answer": "Management explained that dollar interest rate increases raised overseas deposit spreads, and the full mathematical impact of higher overseas mix will be visible in Q3 before improving in Q4.",
+      "asked_by": "Kunal Shah (Citi)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "On overseas margins, if I look at it, it has gone up sequentially. The base has obviously widened. I believe that incremental 90,000-odd crores Rupees that would be at a much lower margin compared to 1%, which is there on the overseas business.",
+          "speaker": "Kunal Shah"
+        },
+        {
+          "quote": "Interest rates have gone up in dollar markets over the last 3 to 4 months. That also results in an increase in margins, because you earn a higher spread on the deposits, particularly the float deposits that are there in any bank, including in the operations of our overseas branches.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": [
+        "term(s) NIM, rate hike not in its evidence"
+      ]
+    },
+    {
+      "id": "qa4",
+      "question": "Asked if there is a strategic shift to prioritize NII over NIM due to the large quantum of FCNR deposits raised.",
+      "answer": "Management clarified that they solve for sustainable earnings growth and saw FCNR deposits as a unique, cost-effective opportunity to support overall business expansion.",
+      "asked_by": "Param Subramanian (Investec)",
+      "session": "earnings_call",
+      "evidence": [
+        {
+          "quote": "So, any change in our strategy that has prompted this? As in, from a strategic perspective, are we now prioritizing NII over NIM or any such thing?",
+          "speaker": "Param Subramanian"
+        },
+        {
+          "quote": "No, we solve for sustainable earnings growth.",
+          "speaker": "Anindya Banerjee"
+        },
+        {
+          "quote": "The FCNR opportunity was a one-off opportunity. As I said, it's not something that we weighed in the context of short-term impact on margins, but rather the strength that it gave us in terms of business growth for a period of time going forward and the impact on margins is anyway going to be transient.",
+          "speaker": "Anindya Banerjee"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa5",
+      "question": "What is the breakdown of the $18 billion FCNR (B) inflows and how does ICICI Bank manage executive succession?",
+      "answer": "Out of $18 billion FCNR (B) deposits, leveraged deposits accounted for close to $10 billion, partner bank leverage was $3.63 billion, and unleveraged retail customers contributed $4.34 billion. Succession management is supported by a strong internal talent bench.",
+      "asked_by": "Hamsini Karthik (Moneycontrol)",
+      "session": "media_call",
+      "evidence": [
+        {
+          "quote": "So, the $18 billion FCNR (B) inflow, how much of it would be through SBLC instruments?",
+          "speaker": "Hamsini Karthik"
+        },
+        {
+          "quote": "Out of the $18 billion that we garnered, leveraged deposits were about close to $10 billion. With partner banks, leverage was about $3.63 billion. There were retail customers who did not take any leverage, was about $4.34 billion.",
+          "speaker": "Sandeep Batra"
+        },
+        {
+          "quote": "We continue to invest in our people, and we have a very strong bench within the system at various levels, and we are very comfortable with that.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "qa6",
+      "question": "What is the landed cost of FCNR (B) deposits, and what is ICICI Bank's position on MDR for UPI?",
+      "answer": "The landed cost of FCNR (B) deposits, including hedging, is around 6.5%. ICICI Bank supports NPCI initiatives on UPI security and will abide by coming regulations.",
+      "asked_by": "Subrata Panda (Business Standard)",
+      "session": "media_call",
+      "evidence": [
+        {
+          "quote": "Just on the FCNR part, first, I just wanted to understand what is the landed cost of the deposits, including the hedging on the interest part of it?",
+          "speaker": "Subrata Panda"
+        },
+        {
+          "quote": "On the cost part of it, I think the landed cost comes to about 6.5%, that includes hedging and everything else on FCNR (B).",
+          "speaker": "Sandeep Batra"
+        },
+        {
+          "quote": "On the MDR part, we will be guided by whatever regulations come in, whenever they do come in.",
+          "speaker": "Sandeep Batra"
+        }
+      ],
+      "flags": []
+    }
+  ],
+  "risks": [],
+  "sources": [
+    {
+      "kind": "exchange_filing",
+      "exchange": "NSE",
+      "url": "https://nsearchives.nseindia.in/corporate/ICICI2022_23102026175603_NSEBSE23102026.pdf",
+      "filing_id": 73,
+      "note": ""
+    },
+    {
+      "kind": "exchange_filing",
+      "exchange": "BSE",
+      "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/b0db888f-4420-4c21-9c36-9a91bdf5865e.pdf",
+      "filing_id": 104,
+      "note": "duplicate"
+    }
+  ],
+  "tone": {
+    "label": "positive",
+    "score": 0.8,
+    "rationale": "ICICI Bank reported strong quarterly financial performance with 20.1% growth in profit after tax, robust loan and deposit expansion, and stable asset quality with a net NPA ratio of 0.30%."
+  },
+  "meta": {
+    "model": "gemini-3.8-flash",
+    "prompt_version": "v3",
+    "chunk_count": 2,
+    "llm_calls": 3,
+    "cached_calls": 0,
+    "generated_at": "2026-11-27T10:53:16.744772Z",
+    "transcript_sha256": "63558c54a710d75991ddbecceb7f0ae5c75ca830fca1860040998a605c77b50a",
+    "verification": {
+      "kept": 38,
+      "dropped": 1,
+      "flagged": 4,
+      "dropped_items": [
+        {
+          "section": "segment_performance",
+          "item": "Domestic corporate portfolio",
+          "reason": "number(s) 2026, 30 not in its evidence quotes (only elsewhere in the call)"
+        }
+      ],
+      "flagged_items": [
+        {
+          "section": "guidance",
+          "item": "Net interest margins are expected to moderate further in Q3 FY27 due to an increased proportion of overseas assets and r",
+          "reason": "term(s) NIM not in its evidence"
+        },
+        {
+          "section": "segment_performance",
+          "item": "Mortgage loans",
+          "reason": "segment name 'Mortgage loans' not backed by its evidence (loans)"
+        },
+        {
+          "section": "notable_qa",
+          "item": "Asked about the sustainability of corporate loan growth versus retail growth and the expected credit cost trends.",
+          "reason": "term(s) provision not in its evidence"
+        },
+        {
+          "section": "notable_qa",
+          "item": "Asked about overseas margin movements and the specific NIM impact of raising FCNR deposits.",
+          "reason": "term(s) NIM, rate hike not in its evidence"
+        }
+      ]
+    },
+    "tokens": {
+      "prompt": 32939,
+      "output": 17350,
+      "thinking": 6953,
+      "total": 57242
+    },
+    "thinking_levels": {
+      "map": "low",
+      "reduce": "medium"
+    },
+    "duration_seconds": 134.3,
+    "models_used": [
+      "gemini-3.6-flash"
+    ],
+    "calls": [
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 11219,
+          "output": 7217,
+          "thinking": 0,
+          "total": 18436
+        },
+        "fallback_reason": ""
+      },
+      {
+        "step": "map",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 10293,
+          "output": 3875,
+          "thinking": 0,
+          "total": 14168
+        },
+        "fallback_reason": ""
+      },
+      {
+        "step": "reduce",
+        "model": "gemini-3.6-flash",
+        "cached": false,
+        "tokens": {
+          "prompt": 11427,
+          "output": 6258,
+          "thinking": 6953,
+          "total": 24638
+        },
+        "fallback_reason": ""
+      }
+    ]
+  }
+}

@@ -15,7 +15,10 @@ the filing's fault, so no attempt is counted) and the run stops early, because e
 would hit the same outage; the next run tries again.
 A summary that a fallback model wrote (all or part of) is queued for an upgrade
 (Repository.schedule_summary_upgrade): once the primary model is expected back (its quota
-resets), `upgrade()` redoes it with the primary only and replaces it.
+resets), `upgrade()` redoes it and replaces it. An upgrade may only use models ranked above the
+weakest one that wrote the summary: a lite summary may go to the primary or, if that is out, to
+the full Flash model between them (gemini-3.6-flash); that one's own upgrade to the primary then
+waits for the next quota reset. An upgrade never falls back to a model as weak as the original.
 
 Free-tier budget (summarize/budget.py): before a summary starts, its calls are estimated (map
 chunks + 1 reduce) and it runs on the first model of the chain whose remaining daily budget,
@@ -79,7 +82,7 @@ from concalliq.summarize.prompts import (
 )
 from concalliq.summarize.schema import ID_PREFIX, SECTIONS, MapOutput, ReduceOutput, llm_schema
 from concalliq.summarize.verify import verify_summary
-from concalliq.timeutils import format_ist
+from concalliq.timeutils import format_ist, next_quota_reset
 
 log = get_logger(__name__)
 
@@ -190,11 +193,11 @@ class SummarizeService:
         return report
 
     async def upgrade(self, filing: Filing, report: SummarizeReport) -> None:
-        """Redo a summary with the primary model only, replacing the old one if that works.
+        """Redo a summary a fallback model wrote with a better model, replacing the old one.
 
-        For summaries a fallback model wrote. Only the primary may answer: falling back again
-        would just spend another model's quota on another fallback summary. If the primary is
-        still unavailable, the old summary stays and the upgrade is re-queued for later.
+        Only models ranked above the weakest one that wrote it may answer (`_upgrade_chain`):
+        falling back to an equally weak model would spend quota on an equally weak summary.
+        If none of them is available, the old summary stays and the upgrade is re-queued.
         """
         await self.summarize(filing, report, again=True, upgrade=True)
 
@@ -233,7 +236,7 @@ class SummarizeService:
         *,
         upgrade: bool,
     ) -> None:
-        chain = self._chain(upgrade)
+        chain = await self._upgrade_chain(filing) if upgrade else self._chain()
         [plan] = self._plan(
             [(filing, company, transcript)], chain, await self._plannable(chain), upgrade=upgrade
         )
@@ -273,10 +276,19 @@ class SummarizeService:
             return
 
         summary = self.verify(filing, draft, transcript)
+        if filing.status is FilingStatus.SUMMARIZED and summary.meta.verification.kept == 0:
+            # A re-run (upgrade / --again) whose items were all dropped would replace a real
+            # summary with an empty one: the old one stays, as on invalid JSON.
+            await self._repo.clear_summary_upgrade(filing.id)
+            report.failures.append(
+                f"filing {filing.id}: no item survived the check; kept the old summary"
+            )
+            log.warning("summary_not_replaced", filing_id=filing.id, reason="nothing kept")
+            return
         markdown = render_markdown(summary)
         self._write_files(company, filing, summary, markdown, draft=draft)
         await self._repo.save_summary(summary, markdown)
-        await self._queue_upgrade_if_needed(filing, summary.meta)
+        await self._queue_upgrade_if_needed(filing, summary.meta, upgrade=upgrade)
         reason = _summarized_reason(filing, summary.meta)
         if filing.status is FilingStatus.EXTRACTED:
             await self._repo.transition(filing.id, FilingStatus.SUMMARIZED, reason=reason)
@@ -392,6 +404,8 @@ class SummarizeService:
             )
             candidates.extend(_candidates(output, chunk))
         log.info("map_done", filing_id=filing.id, chunks=len(chunks), candidates=len(candidates))
+        if not candidates:  # the reduce answer would be rejected as empty: don't spend on it
+            raise LLMOutputError("map: the model found nothing to summarise in any chunk")
 
         prompt = reduce_prompt(
             candidates,
@@ -500,6 +514,9 @@ class SummarizeService:
         )
         return result
 
+    def _next_reset(self) -> datetime:
+        return self._budget.resets_at() if self._budget else next_quota_reset(self._now())
+
     async def _primary_back_at(self) -> datetime:
         """When to try the primary model again: when its quota resets, if Gemini said so
         (retryDelay) or its daily budget is used up; otherwise after the configured wait (a 503
@@ -518,14 +535,16 @@ class SummarizeService:
         self, filings: Sequence[Filing], *, upgrades: Sequence[Filing] = ()
     ) -> list[SummaryPlan]:
         """Which model each filing would run on with today's remaining budget, in queue order
-        (each planned summary uses up its estimate): new summaries first, then upgrades
-        (primary only) with what they leave, as the worker does. No API call."""
-        chain = self._chain(upgrade=False)
+        (each planned summary uses up its estimate): new summaries first, then upgrades (each
+        on the models above its own, see `_upgrade_chain`) with what they leave, as the worker
+        does. No API call."""
+        chain = self._chain()
         plannable = await self._plannable(chain)
         new = self._plan(await self._load(filings), chain, plannable)
-        redo = self._plan(
-            await self._load(upgrades), self._chain(upgrade=True), plannable, upgrade=True
-        )
+        redo: list[SummaryPlan] = []
+        for item in await self._load(upgrades):
+            upgrade_chain = await self._upgrade_chain(item[0])
+            redo += self._plan([item], upgrade_chain, plannable, upgrade=True)
         return new + redo
 
     async def _load(
@@ -580,9 +599,22 @@ class SummarizeService:
             )
         return plans
 
-    def _chain(self, upgrade: bool) -> list[str]:
-        """The models a summary may use: all of them, or for an upgrade the primary only."""
-        return [self._llm.model] if upgrade else list(self._llm.models)
+    def _chain(self) -> list[str]:
+        """The models a new summary may use: the whole chain, primary first."""
+        return list(self._llm.models)
+
+    async def _upgrade_chain(self, filing: Filing) -> list[str]:
+        """The models an upgrade may use: those ranked above the weakest model that wrote the
+        current summary. With the default chain a lite summary may go to gemini-3.8-flash or
+        gemini-3.6-flash, a gemini-3.6-flash summary only to gemini-3.8-flash. A summary by a
+        model outside the chain (an old GEMINI_MODEL) can only be redone by the primary."""
+        chain = self._chain()
+        summary = await self._repo.get_summary(filing.id)
+        used = (summary.meta.models_used or [summary.meta.model]) if summary else []
+        if not used or any(model not in chain for model in used):
+            return chain[:1]
+        weakest = max(chain.index(model) for model in used)
+        return chain[:weakest] or chain[:1]
 
     async def _plannable(self, chain: Sequence[str]) -> dict[str, int]:
         if self._budget is None:
@@ -610,7 +642,9 @@ class SummarizeService:
             resumes_at=resumes_at.isoformat(),
         )
 
-    async def _queue_upgrade_if_needed(self, filing: Filing, meta: SummaryMeta) -> None:
+    async def _queue_upgrade_if_needed(
+        self, filing: Filing, meta: SummaryMeta, *, upgrade: bool = False
+    ) -> None:
         """A summary (partly) by a fallback model is queued to be redone with the primary;
         one written by the primary alone ends any queued upgrade."""
         fallbacks = [name for name in meta.models_used if name != meta.model]
@@ -620,7 +654,13 @@ class SummarizeService:
         why = next((c.fallback_reason for c in meta.calls if c.fallback_reason), "")
         if not why and meta.model not in meta.models_used:
             why = f"{meta.model} had no daily budget left"
-        due_at = await self._primary_back_at()
+        if upgrade:
+            # An upgrade that got a better model but not the primary (lite -> 3.6-flash while
+            # 3.8-flash was out): good enough for today, so the last step up waits for the next
+            # quota reset rather than spending the primary's requests on retries today.
+            due_at = self._next_reset()
+        else:
+            due_at = await self._primary_back_at()
         await self._repo.schedule_summary_upgrade(
             filing.id,
             due_at=due_at,
