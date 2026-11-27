@@ -2,14 +2,20 @@
 
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from concalliq.models import FilingStatus
-from concalliq.pipeline.events import FilingStatusChanged, SummaryReady, SummaryUpdated
+from concalliq.models import Classification, Exchange, FilingStatus
+from concalliq.pipeline.events import (
+    FilingDetected,
+    FilingStatusChanged,
+    SummaryReady,
+    SummaryUpdated,
+)
 from tests.serve.helpers import Seed, seeded_app, settings_for
 
 
@@ -150,3 +156,29 @@ def test_a_disconnected_client_is_dropped_and_the_others_carry_on(
 
         publish(client, ready(seed, "tcs"))
         assert staying.receive_json()["type"] == "summary_ready"
+
+
+def test_new_transcript_announcements_are_pushed_but_not_irrelevant_ones(
+    client: TestClient, seed: Seed
+) -> None:
+    assert seed.tcs is not None
+    with client.websocket_connect("/ws/summaries") as ws:
+        ws.receive_json()
+        for classification in (Classification.NOT_RELEVANT, Classification.TRANSCRIPT):
+            publish(
+                client,
+                FilingDetected(
+                    filing_id=99,
+                    company_id=seed.tcs.id,
+                    company=seed.tcs.name,
+                    exchange=Exchange.NSE,
+                    subject=f"{classification} announcement",
+                    classification=classification,
+                    status=FilingStatus.DISCOVERED,
+                    announced_at=datetime(2026, 11, 27, 9, 0, tzinfo=UTC),
+                ),
+            )
+        message = ws.receive_json()
+
+    assert message["type"] == "filing_detected"
+    assert message["data"]["classification"] == "TRANSCRIPT"  # the notice was never sent

@@ -1,0 +1,19 @@
+.toasts {
+  position: fixed;
+  right: 1rem;
+  bottom: 3.5rem;
+  display: grid;
+  gap: 0.5rem;
+  z-index: 10;
+}
+.toast {
+  font: inherit;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+  cursor: pointer;
+  text-align: left;
+}

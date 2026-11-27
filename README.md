@@ -5,10 +5,10 @@ conference-call ("concall") transcripts from a watchlist of companies, extracts 
 text, and produces a faithful, structured AI summary (JSON + Markdown) with Google Gemini.
 Results are served over a REST API, a WebSocket feed and a React UI.
 
-> **Status: Phase 5 (serving).** `python -m concalliq run` is one process for everything: it
-> polls NSE/BSE, runs every new transcript through download → extract → summarise (Gemini
-> map-reduce with a grounding check in code, within the free tier's daily budget), and serves
-> a REST API plus a WebSocket feed of new summaries. The React UI comes next.
+> **Status: Phase 6 (UI).** `python -m concalliq run` is one process for everything: it polls
+> NSE/BSE, runs every new transcript through download → extract → summarise (Gemini map-reduce
+> with a grounding check in code, within the free tier's daily budget), and serves a REST API,
+> a WebSocket feed of new summaries and a small React UI that updates live.
 
 ## Quick start
 
@@ -47,6 +47,38 @@ Without `GEMINI_API_KEY` everything except summarising still runs; filings wait 
 Clean transcripts are written to `data/text/<company>/FYxx-Qn.txt`, summaries to
 `data/summaries/<company>/FYxx-Qn.json` and `.md`.
 
+### The UI
+
+Needs Node 20+ (`brew install node`).
+
+**Production** (one process, the backend serves the built app):
+
+```bash
+cd frontend && npm install && npm run build && cd ..   # -> frontend/dist
+uv run python -m concalliq run                          # open http://127.0.0.1:8000
+```
+
+**Development** (hot reload; Vite proxies /api and /ws to the backend):
+
+```bash
+GEMINI_API_KEY= uv run python -m concalliq run          # terminal 1: backend on :8000
+cd frontend && npm install && npm run dev               # terminal 2: open http://localhost:5173
+```
+
+The empty `GEMINI_API_KEY=` means no Gemini quota is spent while you work on the UI: it shows
+the summaries already in `data/`; add `WATCHER_ENABLED=false` to skip polling the exchanges as
+well. Another backend address: `VITE_BACKEND_URL=http://host:port npm run dev`
+(see `frontend/.env.example`).
+
+What it shows: the companies (latest quarter, tone, a dot when a summary just arrived; for
+companies without one, why: e.g. Maruti and L&T publish the transcript only on their
+website), the selected summary (every item expands to the verbatim quotes it is built on; ⚠
+marks items the grounding check only partly backed, with the reason; the model that wrote it
+and a "fallback model, upgrade pending" badge; kept / flagged / dropped counts), a quarter
+switcher, "View Markdown" / "Download JSON", live activity and toasts from the WebSocket, and
+a status footer (last poll per exchange, today's LLM budget per model with its reset time,
+postponed summaries, recent filings with their status and reason).
+
 Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -e . pytest pytest-asyncio pytest-cov pytest-socket respx ruff`.
 
 ## Tests
@@ -56,9 +88,11 @@ uv run pytest                          # unit tests (no network: real sockets ar
 uv run pytest --cov --cov-report=term-missing
 uv run pytest -m live                  # opt-in smoke tests against the real NSE/BSE APIs
 uv run ruff check .
+cd frontend && npm test && npm run lint # UI: Vitest + Testing Library (jsdom), ESLint
 ```
 
-Parser tests run against real NSE/BSE responses saved in `tests/fixtures/`.
+Parser tests run against real NSE/BSE responses saved in `tests/fixtures/`. No test calls the
+real Gemini API: the LLM is faked (and the UI tests mock fetch and the WebSocket).
 
 ## Layout
 
@@ -79,6 +113,7 @@ concalliq/
   summarize/       chunker, prompts, Gemini client + fallback chain, verify, Markdown (stage 3)
   pipeline/        watcher, worker pool, event bus, service (runs the stages unattended)
   serve/           FastAPI app: REST API, WebSocket feed, built frontend; runs the pipeline
+frontend/               React + Vite + TypeScript UI (src/components, src/hooks/useLiveFeed.ts)
 examples/ws_client.py   prints each new summary from the WebSocket feed
 config/watchlist.yaml   companies to watch (codes verified against live APIs)
 data/                   runtime state: raw PDFs, text, summaries, LLM cache, SQLite db (gitignored)

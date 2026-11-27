@@ -1,0 +1,70 @@
+.summary { max-width: 60rem; }
+.summary section { margin: 1.5rem 0; }
+.summary h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.header { border-bottom: 1px solid var(--line); padding-bottom: 0.75rem; }
+.titleRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem; justify-content: space-between; }
+.titleRow h2 { margin: 0; font-size: 1.35rem; }
+.quarters { font-size: 0.85rem; color: var(--muted); }
+.facts, .provenance, .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+}
+.provenance { color: var(--muted); }
+.fallback {
+  color: var(--amber);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 0.5em;
+}
+.grounding { cursor: help; }
+.actions button, .actions a {
+  font: inherit;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.updated {
+  margin: 0.75rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--accent);
+  background: var(--selected);
+  font-size: 0.85rem;
+}
+
+.tldr ul { margin: 0; padding-left: 1.2rem; }
+.tldr li { margin: 0.2rem 0; }
+
+.item { border-bottom: 1px solid var(--line); padding: 0.35rem 0; }
+.item > summary { cursor: pointer; list-style-position: outside; margin-left: 1rem; }
+.evidence { margin: 0.4rem 0 0.4rem 1rem; font-size: 0.9rem; }
+.evidence blockquote {
+  margin: 0.3rem 0;
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+}
+.evidence cite { font-style: normal; }
+.flag { margin-left: 0.35rem; color: var(--amber); cursor: help; }
+.flagReasons { margin: 0 0 0.3rem; color: var(--amber); }
+
+.metrics { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+.metrics th, .metrics td { text-align: left; vertical-align: top; padding: 0.3rem 0.5rem; }
+.metrics th { border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.metrics .item { border: 0; padding: 0; }
+
+.qa { display: inline-grid; gap: 0.15rem; }

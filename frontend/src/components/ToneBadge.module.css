@@ -1,0 +1,12 @@
+.badge {
+  display: inline-block;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  border: 1px solid currentColor;
+}
+.positive { color: var(--green); }
+.neutral { color: var(--muted); }
+.cautious { color: var(--amber); }
+.negative { color: var(--red); }

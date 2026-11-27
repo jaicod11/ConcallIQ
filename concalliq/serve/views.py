@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 
 from concalliq.models import (
+    NON_CANONICAL_STATUSES,
+    Classification,
     Company,
     ConcallSummary,
     Filing,
@@ -15,6 +17,7 @@ from concalliq.serve.schemas import (
     BudgetOut,
     CompanyOut,
     FilingOut,
+    LatestFilingOut,
     SummaryItem,
     SummaryResponse,
     UpgradeOut,
@@ -39,16 +42,17 @@ async def summary_response(repo: Repository, filing_id: int) -> SummaryResponse 
     filing = await repo.get_filing(filing_id)
     if summary is None or filing is None:
         return None
-    return full_summary(summary, filing.status, await repo.get_summary_upgrade(filing_id))
+    return full_summary(summary, filing, await repo.get_summary_upgrade(filing_id))
 
 
 def full_summary(
-    summary: ConcallSummary, status: FilingStatus, upgrade: SummaryUpgrade | None
+    summary: ConcallSummary, filing: Filing, upgrade: SummaryUpgrade | None
 ) -> SummaryResponse:
     return SummaryResponse(
         **summary.model_dump(),
         id=summary.filing_id,
-        filing_status=status,
+        company_id=filing.company_id,
+        filing_status=filing.status,
         upgrade_pending=upgrade is not None,
         upgrade=_upgrade(upgrade),
     )
@@ -80,6 +84,7 @@ async def company_outs(repo: Repository) -> list[CompanyOut]:
         summaries = await repo.list_summaries(company_id=company.id, limit=1000)
         latest = summaries[0] if summaries else None
         assert company.id is not None
+        filing = await _latest_transcript(repo, company.id)
         result.append(
             CompanyOut(
                 id=company.id,
@@ -93,9 +98,29 @@ async def company_outs(repo: Repository) -> list[CompanyOut]:
                 latest_quarter=latest.quarter if latest else None,
                 last_call_date=latest.call_date if latest else None,
                 latest_tone=latest.tone.label if latest and latest.tone else None,
+                latest_filing=(
+                    LatestFilingOut(
+                        id=filing.id,
+                        status=filing.status,
+                        status_reason=filing.status_reason,
+                        postponed=is_postponed(filing),
+                        announced_at=filing.announced_at,
+                    )
+                    if filing
+                    else None
+                ),
             )
         )
     return result
+
+
+async def _latest_transcript(repo: Repository, company_id: int) -> Filing | None:
+    """The newest transcript filing that stands for its call (not a DUPLICATE / SUPERSEDED
+    copy, whose reason only points at another filing); any transcript if there is no such."""
+    filings = await repo.list_filings(company_id=company_id, limit=500)  # newest first
+    transcripts = [f for f in filings if f.classification is Classification.TRANSCRIPT]
+    canonical = [f for f in transcripts if f.status not in NON_CANONICAL_STATUSES]
+    return (canonical or transcripts or [None])[0]
 
 
 async def filing_outs(repo: Repository, filings: Sequence[Filing]) -> list[FilingOut]:

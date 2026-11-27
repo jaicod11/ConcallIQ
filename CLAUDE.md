@@ -45,6 +45,8 @@ uv run python -m concalliq --help     # CLI
 uv run python -m concalliq run                                    # THE command: API + WebSocket + pipeline
 uv run python -m concalliq watch                                  # pipeline only, no web server
 uv run python examples/ws_client.py [--company INFY]              # follow new summaries live
+cd frontend && npm install && npm run dev                         # UI dev server :5173 (proxies /api, /ws)
+cd frontend && npm test && npm run lint && npm run build          # Vitest, ESLint, -> frontend/dist
 uv run python -m concalliq backfill --company INFY --quarters 4 | --all --days 120
 uv run python -m concalliq extract <filing_id|path.pdf> [--pending] [--again]   # temporary
 uv run python -m concalliq summarize <ids...> | --pending [--again] [--reverify]  # temporary
@@ -225,6 +227,26 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
     the seeded DB + pipeline are built inside a test `pipeline_factory` on a temp-file SQLite DB
     (`tests/serve/helpers.py`); publish on the bus with `client.portal.call(bus.publish, ...)`.
     NoKeyLLMClient + watcher disabled: never a real API or exchange call.
+- **Frontend** (`frontend/`, Phase 6): React 19 + Vite + TypeScript, plain CSS modules, no
+  UI framework. **UI work never spends Gemini quota:** start the backend with
+  `GEMINI_API_KEY= uv run python -m concalliq run` (and/or `WATCHER_ENABLED=false`) and use the
+  existing data/ summaries. Dev: `npm run dev` on :5173 proxies /api and /ws to
+  VITE_BACKEND_URL (default http://127.0.0.1:8000); `VITE_API_BASE` / `VITE_WS_URL` default to
+  same origin. Prod: `npm run build` -> frontend/dist, served by the backend at / (SPA fallback).
+  - `src/types.ts` mirrors serve/schemas.py; `api.ts` (fetch, ApiError with the backend's error
+    message), `hooks/useLiveFeed.ts` (WebSocket, backoff 1 s -> 30 s, latest handlers in a ref),
+    `App.tsx` (data loaded inside effects with cancellation; bump a version to reload),
+    components: CompanyList, SummaryView (each item a `<details>` with its quotes; ⚠ + reason
+    for flags; provenance: models used, fallback badge "upgrade pending until <IST>", grounding
+    stats), NoSummary (latest_filing status + reason: Maruti/L&T "transcript only on company
+    website"), LiveActivity, StatusPanel (collapsible footer: /api/health + /api/filings),
+    Toasts. summary_ready -> refresh list + "new" dot + toast; summary_updated -> replace the
+    open summary in place with "Updated: <reason>".
+  - Backend additions for it: CompanyOut.latest_filing (newest canonical transcript filing),
+    SummaryResponse.company_id, WebSocket `filing_detected` (transcripts / audio only).
+  - Tests: Vitest + Testing Library (jsdom), `src/test/fixtures.ts` (a fixture summary JSON,
+    `mockApi` fetch router, `MockWebSocket`). ESLint flat config incl. the React Compiler rules
+    (`react-hooks` v7: no setState called synchronously inside an effect).
 - **README still to write (later):** free-tier limits (20/day/model, reset time), expected calls
   per transcript (chunks + 1 at 16k tokens: ~2 for one session, ~3 for media + earnings call;
   15 for the six current transcripts), and how a reviewer runs it with their own key

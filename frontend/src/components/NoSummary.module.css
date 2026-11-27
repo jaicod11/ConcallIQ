@@ -1,0 +1,9 @@
+.empty { max-width: 40rem; }
+.empty h2 { margin-top: 0; }
+.reason {
+  padding: 0.5rem 0.75rem;
+  background: var(--panel);
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  word-break: break-word;
+}

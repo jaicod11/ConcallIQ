@@ -10,6 +10,8 @@ The seed (two companies):
            #new  EXTRACTED, postponed: daily LLM budget exhausted
   TCS      #tcs  SUMMARIZED by the primary
            #skip SKIPPED (an investor presentation)
+  Maruti   #letter  SKIPPED: a cover letter, "transcript only on company website"
+           #copy    DUPLICATE of #letter (its NSE copy): no summary for Maruti
 """
 
 import hashlib
@@ -55,10 +57,21 @@ TCS = {
 }
 
 
+MARUTI = {
+    "name": "Maruti Suzuki India Ltd",
+    "nse_symbol": "MARUTI",
+    "bse_scrip_code": "532500",
+    "isin": "INE585B01010",
+    "sector": "Automobiles",
+}
+WEBSITE_ONLY = "transcript only on company website: https://www.marutisuzuki.com/corporate"
+
+
 @dataclass
 class Seed:
     infy: Company | None = None
     tcs: Company | None = None
+    maruti: Company | None = None
     ids: dict[str, int] = field(default_factory=dict)  # nse / bse / new / tcs / skip
 
 
@@ -84,7 +97,8 @@ def seeded_app(settings: Settings, seed: Seed) -> FastAPI:
         repo = Repository(make_sessionmaker(engine))
         try:
             await _seed(repo, seed)
-            yield _pipeline(app_settings, repo, [seed.infy, seed.tcs])  # type: ignore[list-item]
+            companies = [seed.infy, seed.tcs, seed.maruti]
+            yield _pipeline(app_settings, repo, companies)  # type: ignore[arg-type]
         finally:
             await engine.dispose()
 
@@ -149,9 +163,24 @@ async def _seed(repo: Repository, seed: Seed) -> None:
         )
     )
     assert skip is not None
+    seed.maruti = await repo.upsert_company(make_company(**MARUTI))
+    assert seed.maruti.id is not None
+    letter = await _filing(repo, seed.maruti.id, "letter", Exchange.BSE, datetime(2026, 10, 31, 9))
+    await repo.transition(letter.id, FilingStatus.SKIPPED, reason=WEBSITE_ONLY)
+    copy = await _filing(repo, seed.maruti.id, "copy", Exchange.NSE, datetime(2026, 10, 31, 10))
+    await repo.mark_duplicate(copy.id, canonical_id=letter.id, reason="identical PDF bytes")
+
     for _ in range(5):  # some of today's primary budget is used
         await CallBudget(repo).record(PRIMARY, ok=True)
-    seed.ids = {"nse": nse.id, "bse": bse.id, "new": new.id, "tcs": tcs.id, "skip": skip.id}
+    seed.ids = {
+        "nse": nse.id,
+        "bse": bse.id,
+        "new": new.id,
+        "tcs": tcs.id,
+        "skip": skip.id,
+        "letter": letter.id,
+        "copy": copy.id,
+    }
 
 
 async def _filing(

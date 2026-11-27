@@ -13,11 +13,12 @@ import uuid
 from typing import Any
 
 from concalliq.logging import get_logger
-from concalliq.models import FilingStatus, utcnow
+from concalliq.models import Classification, utcnow
 from concalliq.pipeline.events import (
     Event,
     EventBus,
     EventType,
+    FilingDetected,
     FilingStatusChanged,
     Subscription,
     SummaryReady,
@@ -95,12 +96,12 @@ class SummaryFeed:
         # list_summaries returns SUMMARIZED (canonical) filings only.
         summaries = await self._repo.list_summaries(company_id=company_id, limit=recent)
         upgrades = await self._repo.list_summary_upgrades()
-        items = [
-            full_summary(s, FilingStatus.SUMMARIZED, upgrades.get(s.filing_id)).model_dump(
-                mode="json"
-            )
-            for s in summaries
-        ]
+        items = []
+        for summary in summaries:
+            filing = await self._repo.get_filing(summary.filing_id)
+            if filing is not None:
+                upgrade = upgrades.get(summary.filing_id)
+                items.append(full_summary(summary, filing, upgrade).model_dump(mode="json"))
         return envelope(
             "hello",
             {"server_time": utcnow().isoformat(), "company_id": company_id, "recent": items},
@@ -120,6 +121,15 @@ class SummaryFeed:
             return Envelope(type=event.type.value, id=event.id, ts=event.timestamp, data=data), (
                 payload.company_id
             )
+        if event.type is EventType.FILING_DETECTED:
+            assert isinstance(payload, FilingDetected)
+            if payload.classification is Classification.NOT_RELEVANT:
+                return None  # hundreds of intimations and notices: not activity worth showing
+            data = payload.model_dump(mode="json")
+            return (
+                Envelope(type="filing_detected", id=event.id, ts=event.timestamp, data=data),
+                payload.company_id,
+            )
         if event.type is EventType.FILING_STATUS_CHANGED:
             assert isinstance(payload, FilingStatusChanged)
             data = payload.model_dump(mode="json")
@@ -127,7 +137,7 @@ class SummaryFeed:
                 Envelope(type="filing_status_changed", id=event.id, ts=event.timestamp, data=data),
                 payload.company_id,
             )
-        return None  # filing_detected / pipeline_error: not part of this feed
+        return None  # pipeline_error: not part of this feed
 
     async def _pump(self) -> None:
         assert self._subscription is not None

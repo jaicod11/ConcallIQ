@@ -1,0 +1,22 @@
+.panel {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 0.8rem;
+}
+.panel > summary { padding: 0.5rem 1rem; cursor: pointer; color: var(--muted); }
+.body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.5rem 2rem;
+  padding: 0 1rem 1rem;
+  max-height: 40vh;
+  overflow: auto;
+}
+.body h3 { margin: 0.5rem 0 0.3rem; font-size: 0.8rem; text-transform: uppercase; color: var(--muted); }
+.body ul { margin: 0; padding-left: 1rem; }
+.body p { margin: 0.3rem 0; }
+.filings { grid-column: 1 / -1; }
+.filings table { border-collapse: collapse; width: 100%; }
+.filings td { padding: 0.2rem 0.5rem 0.2rem 0; vertical-align: top; white-space: nowrap; }
+.filings td.reason { white-space: normal; color: var(--muted); }
+.bad { color: var(--red); }

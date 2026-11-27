@@ -11,6 +11,9 @@ Message types:
   summary_ready          a filing was summarised: data = the full summary (as the REST API)
   summary_updated        a summary was replaced (redone with the primary model, or a late
                          copy added to its sources): data = the full summary + "update_reason"
+  filing_detected        a new transcript (or audio-only) announcement: data = {"filing_id",
+                         "company_id", "company", "exchange", "subject", "classification",
+                         "status", "announced_at"} (irrelevant announcements are not sent)
   filing_status_changed  data = {"filing_id", "company_id", "company", "old_status",
                          "new_status", "reason"} (lightweight: no summary)
   ping                   every WS_PING_SECONDS when nothing else was sent (data = {})

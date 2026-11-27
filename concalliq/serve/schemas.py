@@ -78,6 +78,7 @@ class SummaryResponse(ConcallSummary):
     """A full summary: everything in ConcallSummary, plus its id and upgrade state."""
 
     id: int  # the summary's id is its filing's id (one summary per filing)
+    company_id: int
     filing_status: FilingStatus  # SUMMARIZED, or SUPERSEDED once a corrected upload replaced it
     upgrade_pending: bool
     upgrade: UpgradeOut | None = None
@@ -105,6 +106,16 @@ class SummaryItem(BaseModel):
     generated_at: UtcTimestamp
 
 
+class LatestFilingOut(BaseModel):
+    """A company's newest transcript filing: explains a company that has no summary yet."""
+
+    id: int
+    status: FilingStatus
+    status_reason: str | None
+    postponed: bool
+    announced_at: UtcTimestamp
+
+
 class CompanyOut(BaseModel):
     id: int
     name: str
@@ -117,6 +128,8 @@ class CompanyOut(BaseModel):
     latest_quarter: str | None = None
     last_call_date: date | None = None
     latest_tone: str | None = None  # positive / neutral / cautious / negative
+    # Its newest canonical transcript filing, e.g. SKIPPED "transcript only on company website"
+    latest_filing: LatestFilingOut | None = None
 
 
 # ---------------------------------------------------------------------- filings
@@ -178,7 +191,13 @@ class BackfillJob(BaseModel):
 # ---------------------------------------------------------------------- WebSocket
 
 EnvelopeType = Literal[
-    "hello", "summary_ready", "summary_updated", "filing_status_changed", "ping", "error"
+    "hello",
+    "summary_ready",
+    "summary_updated",
+    "filing_detected",
+    "filing_status_changed",
+    "ping",
+    "error",
 ]
 
 

@@ -38,9 +38,9 @@ def test_health_shows_pipeline_state_and_llm_budget(client: TestClient) -> None:
     assert body["exchanges"][0]["last_poll_at"] is None  # watcher disabled: never polled
     assert body["filings_by_status"] == {
         "SUMMARIZED": 2,
-        "DUPLICATE": 1,
+        "DUPLICATE": 2,
         "EXTRACTED": 1,
-        "SKIPPED": 1,
+        "SKIPPED": 2,
     }
     assert body["postponed_summaries"] == 1 and body["pending_upgrades"] == 1
     assert set(body["queue"]) == {"queued_companies", "running_companies"}
@@ -60,6 +60,17 @@ def test_companies_with_their_latest_summary(client: TestClient, seed: Seed) -> 
     assert (infy["latest_quarter"], infy["latest_tone"]) == ("Q2 FY27", "positive")
     assert infy["last_call_date"] == "2026-10-20"
     assert by_symbol["TCS"]["summary_count"] == 1
+
+
+def test_a_company_without_summary_says_why(client: TestClient, seed: Seed) -> None:
+    """Maruti only files a cover letter; its NSE copy is a duplicate of that letter."""
+    maruti = next(c for c in client.get("/api/companies").json() if c["nse_symbol"] == "MARUTI")
+
+    assert maruti["summary_count"] == 0 and maruti["latest_summary_id"] is None
+    latest = maruti["latest_filing"]
+    assert latest["id"] == seed.ids["letter"]  # the canonical filing, not its copy
+    assert latest["status"] == "SKIPPED"
+    assert latest["status_reason"].startswith("transcript only on company website")
 
 
 def test_company_summaries_newest_first_and_404(client: TestClient, seed: Seed) -> None:
@@ -84,6 +95,7 @@ def test_summary_json_carries_models_upgrade_verification_and_flags(
     body = client.get(f"/api/summaries/{seed.ids['nse']}").json()
 
     assert body["id"] == seed.ids["nse"] and body["filing_status"] == "SUMMARIZED"
+    assert seed.infy is not None and body["company_id"] == seed.infy.id
     assert body["meta"]["models_used"] == [LITE]
     assert body["upgrade_pending"] is True
     assert "429 daily quota spent" in body["upgrade"]["reason"]
@@ -108,7 +120,7 @@ def test_summary_markdown(client: TestClient, seed: Seed) -> None:
 def test_filings_explain_duplicates_postponed_and_skipped(client: TestClient, seed: Seed) -> None:
     rows = {f["id"]: f for f in client.get("/api/filings").json()}
 
-    assert len(rows) == 5
+    assert len(rows) == 7
     duplicate = rows[seed.ids["bse"]]
     assert (duplicate["status"], duplicate["canonical_id"]) == ("DUPLICATE", seed.ids["nse"])
     assert duplicate["status_reason"] == "same call on BSE"
@@ -129,7 +141,7 @@ def test_filings_explain_duplicates_postponed_and_skipped(client: TestClient, se
 
 def test_filings_filters(client: TestClient, seed: Seed) -> None:
     duplicates = client.get("/api/filings?status=DUPLICATE").json()
-    assert [f["id"] for f in duplicates] == [seed.ids["bse"]]
+    assert {f["id"] for f in duplicates} == {seed.ids["bse"], seed.ids["copy"]}
     tcs = client.get("/api/filings?company=tcs").json()  # symbol, case-insensitive
     assert {f["id"] for f in tcs} == {seed.ids["tcs"], seed.ids["skip"]}
     assert client.get("/api/filings?company=532540").json() == tcs  # BSE scrip code
