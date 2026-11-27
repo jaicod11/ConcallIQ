@@ -81,8 +81,21 @@ Open **http://localhost:8000**. The first build takes a few minutes. The UI's st
 takes about a minute (exchange requests are spaced 2 seconds apart, by design); the summaries
 follow at 1–5 minutes each. `docker compose down`
 (or Ctrl-C) stops it cleanly: unfinished work resumes on the next start. `./data` is mounted,
-so the database, PDFs and summaries survive restarts. The port is published on 127.0.0.1 only,
-because the API has no authentication.
+so the database, PDFs and summaries survive restarts.
+
+Compose options, set in the shell or in `.env`:
+
+| Variable | Default | What |
+|---|---|---|
+| `CONCALLIQ_PORT` | `8000` | host port for the UI, API and WebSocket |
+| `CONCALLIQ_BIND` | `127.0.0.1` | host address the port is published on. The API has no authentication, so it stays on loopback; `0.0.0.0` opens it to your network |
+| `CONCALLIQ_ENV_FILE` | `.env` | the settings file passed to the container |
+| `CONCALLIQ_DATA` | `./data` | the folder mounted as the data directory |
+
+To try it without a key (or without touching your data), use
+`CONCALLIQ_ENV_FILE=.env.example CONCALLIQ_DATA=/tmp/data-copy docker compose up`.
+`GEMINI_API_KEY= docker compose up` does not do that: a shell variable only fills `${…}` in
+`docker-compose.yml`, and the container's settings come from the env file.
 
 **Without Docker:**
 
