@@ -5,10 +5,10 @@ conference-call ("concall") transcripts from a watchlist of companies, extracts 
 text, and produces a faithful, structured AI summary (JSON + Markdown) with Google Gemini.
 Results are served over a REST API, a WebSocket feed and a React UI.
 
-> **Status: Phase 4 (real-time pipeline).** `watch` polls NSE/BSE unattended and runs every
-> new transcript through download → extract → summarise (Gemini map-reduce with a grounding
-> check in code), publishing events as it goes; `backfill` does the same for past quarters.
-> Serve (REST API, WebSocket, UI) comes next.
+> **Status: Phase 5 (serving).** `python -m concalliq run` is one process for everything: it
+> polls NSE/BSE, runs every new transcript through download → extract → summarise (Gemini
+> map-reduce with a grounding check in code, within the free tier's daily budget), and serves
+> a REST API plus a WebSocket feed of new summaries. The React UI comes next.
 
 ## Quick start
 
@@ -20,8 +20,14 @@ uv sync                      # creates .venv and installs everything (incl. dev 
 cp .env.example .env         # then fill in GEMINI_API_KEY
 uv run python -m concalliq --help
 
-# The service: poll NSE/BSE every POLL_INTERVAL_SECONDS and process new transcripts.
-# Ctrl-C (or SIGTERM) stops it cleanly; unfinished work resumes on the next start.
+# Everything in one process: pipeline + REST API + WebSocket on http://127.0.0.1:8000
+# (API docs at /docs). Ctrl-C (or SIGTERM) stops it cleanly; unfinished work resumes later.
+uv run python -m concalliq run
+
+# Follow new summaries from another terminal (any service can subscribe the same way):
+uv run python examples/ws_client.py                  # or --company INFY
+
+# The pipeline alone, without the web server:
 uv run python -m concalliq watch
 
 # Past transcripts, through the same worker path, then exit:
@@ -72,12 +78,46 @@ concalliq/
   extract/         PDF text, cleaning, speaker turns, metadata, OCR, cover-letter links (stage 2)
   summarize/       chunker, prompts, Gemini client + fallback chain, verify, Markdown (stage 3)
   pipeline/        watcher, worker pool, event bus, service (runs the stages unattended)
-  serve/           (Phase 5: REST API, WebSocket, UI)
+  serve/           FastAPI app: REST API, WebSocket feed, built frontend; runs the pipeline
+examples/ws_client.py   prints each new summary from the WebSocket feed
 config/watchlist.yaml   companies to watch (codes verified against live APIs)
 data/                   runtime state: raw PDFs, text, summaries, LLM cache, SQLite db (gitignored)
 samples/                sample outputs (committed)
 tests/
 ```
+
+## API and WebSocket
+
+`python -m concalliq run` serves at `http://API_HOST:API_PORT` (default 127.0.0.1:8000);
+interactive docs at `/docs`. Every error is `{"error": {"code", "message", "details"}}`.
+Company parameters accept an NSE symbol, BSE scrip code, ISIN or company id.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/health` | status, last poll per exchange, queue, filings by status, postponed summaries, pending upgrades, per-model LLM budget (limit / used / failed / remaining, reset time in IST) |
+| `GET /api/companies` | the watchlist with latest summarised quarter, last call date, tone, summary count |
+| `GET /api/companies/{id}/summaries` | a company's summaries, newest first |
+| `GET /api/summaries/{id}` | one summary: every item with its quotes and ⚠ `flags`, `meta.models_used`, `meta.verification` (kept / dropped / flagged), `upgrade_pending` |
+| `GET /api/summaries/{id}/markdown` | the same as Markdown (`text/markdown`) |
+| `GET /api/filings?status=&company=` | every announcement with status, `status_reason`, `canonical_id`, source exchange and URL, `postponed` |
+| `POST /api/backfill` | `{"company": "INFY", "quarters": 4}` or `{"company": ..., "days": 120}` → 202 + job; `GET /api/backfill/{job_id}` |
+
+**WebSocket** `ws://host:port/ws/summaries` (optional `?company=INFY`). Every message is
+`{"type", "id", "ts", "data"}`:
+
+| `type` | `data` |
+|---|---|
+| `hello` | first message: `server_time` and `recent` (the latest summaries, like `GET /api/summaries/{id}`) |
+| `summary_ready` | a new summary, in full |
+| `summary_updated` | a replaced summary (redone with the primary model, or a late copy added to its sources), in full, plus `update_reason` |
+| `filing_status_changed` | `filing_id`, `company`, `old_status`, `new_status`, `reason` |
+| `ping` | sent when the connection has been quiet for `WS_PING_SECONDS` (25) |
+| `error` | e.g. an unknown `?company=`; the server then closes with code 4404 |
+
+Each client has its own bounded queue: a slow or dead client loses its oldest messages and
+never slows the pipeline or other clients. In development the API allows the Vite dev server
+(`CORS_ORIGINS`); once built, the frontend in `frontend/dist` is served at `/` (SPA fallback).
+`WATCHER_ENABLED=false` serves the API without polling the exchanges.
 
 ## How the pipeline runs (`watch`)
 

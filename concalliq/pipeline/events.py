@@ -4,7 +4,8 @@ Every subscriber gets its own bounded asyncio queue. Publishing never waits: if 
 is slow and its queue is full, its oldest event is dropped (with a warning), so one slow
 client can never hold up the pipeline or the other subscribers.
 
-Events are pydantic models with a `type`, a UTC `timestamp` and a typed `payload`:
+Events are pydantic models with an `id`, a `type`, a UTC `timestamp` and a typed `payload`
+(each payload carries `company_id`, so a subscriber can filter by company):
   filing_detected        a new announcement was stored (any classification)
   filing_status_changed  a filing moved to another status (with the reason, if any)
   summary_ready          a filing was summarised for the first time
@@ -13,6 +14,7 @@ Events are pydantic models with a `type`, a UTC `timestamp` and a typed `payload
 """
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
 from enum import StrEnum
@@ -35,6 +37,7 @@ class EventType(StrEnum):
 
 class FilingDetected(BaseModel):
     filing_id: int
+    company_id: int | None = None
     company: str
     exchange: Exchange
     subject: str
@@ -45,6 +48,7 @@ class FilingDetected(BaseModel):
 
 class FilingStatusChanged(BaseModel):
     filing_id: int
+    company_id: int | None = None
     company: str
     old_status: FilingStatus | None  # None: the filing was not there before this step
     new_status: FilingStatus
@@ -53,6 +57,7 @@ class FilingStatusChanged(BaseModel):
 
 class SummaryReady(BaseModel):
     filing_id: int
+    company_id: int | None = None
     company: str
     quarter: str | None
     models_used: list[str] = Field(default_factory=list)
@@ -66,6 +71,7 @@ class PipelineError(BaseModel):
     stage: str  # watch / download / extract / summarize / upgrade
     error: str
     filing_id: int | None = None
+    company_id: int | None = None
     company: str | None = None
 
 
@@ -82,6 +88,7 @@ _TYPES: list[tuple[type[BaseModel], EventType]] = [
 
 
 class Event(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)  # for clients to de-duplicate
     type: EventType
     timestamp: UtcTimestamp = Field(default_factory=utcnow)
     payload: Payload

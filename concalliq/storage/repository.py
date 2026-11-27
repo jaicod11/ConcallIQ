@@ -10,7 +10,7 @@ Each public method runs in its own short transaction.
 from collections.abc import Collection
 from datetime import date, datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -597,3 +597,63 @@ class Repository:
                 select(LLMUsageRow).where(LLMUsageRow.quota_day == quota_day)
             )
             return {row.model: LLMUsage.model_validate(row) for row in rows}
+
+    # ------------------------------------------------------------------ for the API
+
+    async def count_filings_by_status(self) -> dict[FilingStatus, int]:
+        async with self._sessionmaker() as session:
+            rows = await session.execute(
+                select(FilingRow.status, func.count()).group_by(FilingRow.status)
+            )
+            return {status: count for status, count in rows.all()}
+
+    async def count_filings_with_reason(
+        self, status: FilingStatus, *, prefixes: Collection[str]
+    ) -> int:
+        """Filings in `status` whose status_reason starts with one of `prefixes`."""
+        conditions = [FilingRow.status_reason.startswith(prefix) for prefix in prefixes]
+        async with self._sessionmaker() as session:
+            query = select(func.count()).where(FilingRow.status == status, or_(*conditions))
+            return await session.scalar(query) or 0
+
+    async def count_summary_upgrades(self) -> int:
+        async with self._sessionmaker() as session:
+            return await session.scalar(select(func.count()).select_from(SummaryUpgradeRow)) or 0
+
+    async def list_summary_upgrades(self) -> dict[int, SummaryUpgrade]:
+        """filing id -> its queued upgrade."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(select(SummaryUpgradeRow))
+            return {row.filing_id: SummaryUpgrade.model_validate(row) for row in rows}
+
+    async def list_summaries(
+        self, *, company_id: int | None = None, limit: int = 100
+    ) -> list[ConcallSummary]:
+        """Summaries of canonical, summarised filings, newest announcement first."""
+        query = (
+            select(SummaryRow)
+            .join(FilingRow, FilingRow.id == SummaryRow.filing_id)
+            .where(FilingRow.status == FilingStatus.SUMMARIZED)
+            .order_by(FilingRow.announced_at.desc(), FilingRow.id.desc())
+            .limit(limit)
+        )
+        if company_id is not None:
+            query = query.where(FilingRow.company_id == company_id)
+        async with self._sessionmaker() as session:
+            return [ConcallSummary.model_validate(row.data) for row in await session.scalars(query)]
+
+    async def summary_filing_ids(self, filing_ids: Collection[int]) -> set[int]:
+        """Which of these filings have a stored summary."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(SummaryRow.filing_id).where(SummaryRow.filing_id.in_(list(filing_ids)))
+            )
+            return set(rows)
+
+    async def get_documents(self, filing_ids: Collection[int]) -> dict[int, Document]:
+        """filing id -> its stored PDF record, for the filings that have one."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(DocumentRow).where(DocumentRow.filing_id.in_(list(filing_ids)))
+            )
+            return {row.filing_id: Document.model_validate(row) for row in rows}

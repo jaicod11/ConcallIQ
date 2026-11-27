@@ -168,9 +168,22 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_format: LogFormat = "console"
 
-    # --- API server ---
+    # --- API server (`run`) ---
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, gt=0, lt=65536)
+    # false: `run` serves the API and keeps the workers going, but doesn't poll the exchanges
+    # (tests, UI work). `watch` / `run` otherwise poll every POLL_INTERVAL_SECONDS.
+    watcher_enabled: bool = True
+    # The WebSocket's "hello" message carries this many latest summaries.
+    ws_recent_summaries: int = Field(default=10, ge=0, le=100)
+    # Seconds between "ping" messages on an otherwise quiet WebSocket.
+    ws_ping_seconds: float = Field(default=25.0, gt=0)
+    # Browser origins allowed to call the API (the Vite dev server in development).
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+    )
+    # The built React app (Phase 6). Served at / with SPA fallback when index.html exists.
+    frontend_dist_dir: Path = Path("frontend/dist")
 
     @field_validator("log_level", mode="before")
     @classmethod

@@ -42,7 +42,9 @@ uv run pytest --cov --cov-report=term-missing
 uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
-uv run python -m concalliq watch                                  # the service (Ctrl-C stops cleanly)
+uv run python -m concalliq run                                    # THE command: API + WebSocket + pipeline
+uv run python -m concalliq watch                                  # pipeline only, no web server
+uv run python examples/ws_client.py [--company INFY]              # follow new summaries live
 uv run python -m concalliq backfill --company INFY --quarters 4 | --all --days 120
 uv run python -m concalliq extract <filing_id|path.pdf> [--pending] [--again]   # temporary
 uv run python -m concalliq summarize <ids...> | --pending [--again] [--reverify]  # temporary
@@ -197,6 +199,32 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
 - **Health hook (Phase 5):** `Pipeline.llm_budget()` -> `SummarizeService.budget_status()` ->
   `list[LLMBudgetStatus]` (model, quota_day, limit, reserve, used, failed, remaining, plannable,
   resets_at) for GET /api/health.
+- **Serve stage** (`concalliq/serve/`, Phase 5): FastAPI. `create_app(settings,
+  pipeline_factory=)`; its lifespan opens the pipeline (`open_pipeline` by default: same budget
+  logic as `watch`), runs `Pipeline.run(stop, watch=WATCHER_ENABLED)` in the background and
+  stops it gracefully on shutdown, so `python -m concalliq run` (uvicorn, API_HOST/API_PORT,
+  `log_config=None` to keep structlog) is ONE process for everything. watch=False still runs
+  the workers and sweeps, without polling. The serve stage talks to the pipeline (bus, status,
+  backfill) and the Repository only, never to the other stages; `views.py` builds responses.
+  - REST under /api: health (PipelineStatus: per-exchange last poll, queue, filings by status,
+    postponed summaries, pending upgrades, per-model LLM budget with `resets_at_ist`),
+    companies, companies/{id}/summaries (newest first), summaries/{id} (= ConcallSummary +
+    `id` (= filing id), `filing_status`, `upgrade_pending`, `upgrade`), summaries/{id}/markdown,
+    filings?status=&company=&limit= (status_reason, canonical_id, source URL, `postponed`),
+    POST backfill (202 + job; GET backfill/{job_id}). Company params accept NSE symbol, BSE
+    code, ISIN or id. Every error: `{"error": {"code", "message", "details"}}` (`errors.py`).
+  - WebSocket /ws/summaries[?company=]: envelope `{"type","id","ts","data"}`; types hello
+    (server time + latest WS_RECENT_SUMMARIES), summary_ready / summary_updated (full summary,
+    updated adds `update_reason`), filing_status_changed (lightweight), ping (every
+    WS_PING_SECONDS when quiet), error (unknown company -> close 4404). `feed.py`: ONE bus
+    subscription, envelopes built once, fanned out to a bounded drop-oldest queue per client.
+    Event payloads carry `company_id` for the filter; events have an `id`.
+  - CORS for CORS_ORIGINS (Vite at :5173). `static.py` serves FRONTEND_DIST_DIR at / with SPA
+    fallback when index.html exists; /api and /ws never fall back.
+  - Tests (`tests/serve/`): Starlette TestClient (sync) runs the lifespan in its own loop, so
+    the seeded DB + pipeline are built inside a test `pipeline_factory` on a temp-file SQLite DB
+    (`tests/serve/helpers.py`); publish on the bus with `client.portal.call(bus.publish, ...)`.
+    NoKeyLLMClient + watcher disabled: never a real API or exchange call.
 - **README still to write (later):** free-tier limits (20/day/model, reset time), expected calls
   per transcript (chunks + 1 at 16k tokens: ~2 for one session, ~3 for media + earnings call;
   15 for the six current transcripts), and how a reviewer runs it with their own key

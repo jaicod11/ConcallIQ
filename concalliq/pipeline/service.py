@@ -22,17 +22,21 @@ from concalliq.config import Settings
 from concalliq.extract import ExtractService, open_extract_service
 from concalliq.ingest import IngestService, open_ingest_service
 from concalliq.logging import get_logger
-from concalliq.models import Company, LLMBudgetStatus, utcnow
+from concalliq.models import Company, FilingStatus, LLMBudgetStatus, PipelineStatus, utcnow
 from concalliq.pipeline.events import EventBus
 from concalliq.pipeline.watcher import PollReport, Watcher
 from concalliq.pipeline.worker import Worker
 from concalliq.storage import Repository, create_engine, init_db, make_sessionmaker
 from concalliq.summarize import SummarizeService, build_summarize_service
 from concalliq.summarize.llm import LLMClient, NoKeyLLMClient
+from concalliq.summarize.service import BUDGET_NOTE, POSTPONED_NOTE
 from concalliq.timeutils import ist_today, results_season_start
 from concalliq.watchlist import load_watchlist
 
 log = get_logger(__name__)
+
+# status_reason prefixes of EXTRACTED filings that wait for the LLM (budget or outage).
+POSTPONED_PREFIXES = (BUDGET_NOTE, POSTPONED_NOTE)
 
 
 class Pipeline:
@@ -60,8 +64,11 @@ class Pipeline:
         self._backfill_on_empty = backfill_on_empty_db
         self._now = now
         self._today = today
+        self.started_at: datetime | None = None
+        self.watcher_enabled = True
 
     async def start(self) -> None:
+        self.started_at = utcnow()
         await self._queue_upgrades_to_primary()
         await self.worker.start()
         resumed = await self.worker.sweep()
@@ -70,6 +77,22 @@ class Pipeline:
     async def stop(self) -> None:
         await self.worker.stop(timeout=self._shutdown_timeout)
         log.info("pipeline_stopped")
+
+    async def status(self) -> PipelineStatus:
+        """Everything GET /api/health shows, read from memory and the database."""
+        return PipelineStatus(
+            started_at=self.started_at,
+            watcher_enabled=self.watcher_enabled,
+            exchanges=list(self.watcher.exchange_status.values()),
+            queued_companies=self.worker.queued,
+            running_companies=self.worker.running,
+            filings_by_status=await self.repo.count_filings_by_status(),
+            postponed_summaries=await self.repo.count_filings_with_reason(
+                FilingStatus.EXTRACTED, prefixes=POSTPONED_PREFIXES
+            ),
+            pending_upgrades=await self.repo.count_summary_upgrades(),
+            llm_budget=await self.llm_budget(),
+        )
 
     async def llm_budget(self) -> list[LLMBudgetStatus]:
         """Today's request budget per model: the hook for GET /api/health (Phase 5)."""
@@ -81,16 +104,22 @@ class Pipeline:
         await self.worker.sweep()
         return poll
 
-    async def run(self, stop: asyncio.Event) -> None:
-        """Watch until `stop` is set (the `watch` command sets it on SIGINT / SIGTERM)."""
+    async def run(self, stop: asyncio.Event, *, watch: bool = True) -> None:
+        """Watch until `stop` is set (`watch` sets it on SIGINT / SIGTERM, the API server on
+        shutdown). watch=False: no polling (tests, UI work), but the workers still process
+        what's queued and every interval the sweep retries due filings and upgrades."""
+        self.watcher_enabled = watch
         await self.start()
         try:
-            if self._backfill_on_empty and await self.repo.count_filings() == 0:
+            if watch and self._backfill_on_empty and await self.repo.count_filings() == 0:
                 start = results_season_start(self._today(), 1)
                 log.info("backfill_on_empty_db", start=start.isoformat())
                 await self.watcher.poll_once(start=start)
             while not stop.is_set():
-                await self.run_cycle()
+                if watch:
+                    await self.run_cycle()
+                else:
+                    await self.worker.sweep()
                 # Sleep until the next poll, but wake up at once when asked to stop.
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=self.watcher.next_wait())

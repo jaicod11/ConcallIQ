@@ -6,14 +6,15 @@ between polls or after the service was down. One exchange (or company) failing n
 others; its error is logged and published. Each cycle ends with one heartbeat log line.
 """
 
+import asyncio
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from concalliq.ingest import IngestReport, IngestService
 from concalliq.logging import get_logger
-from concalliq.models import Company, FilingStatus
+from concalliq.models import Company, Exchange, ExchangePollStatus, FilingStatus, utcnow
 from concalliq.pipeline.events import EventBus, FilingDetected, PipelineError
 from concalliq.pipeline.worker import Worker
 from concalliq.timeutils import ist_today
@@ -46,6 +47,7 @@ class Watcher:
         lookback_days: int = 3,
         today: Callable[[], date] = ist_today,
         uniform: Callable[[float, float], float] = random.uniform,
+        exchanges: Sequence[Exchange] = (Exchange.NSE, Exchange.BSE),
     ) -> None:
         self._ingest = ingest
         self._worker = worker
@@ -56,6 +58,10 @@ class Watcher:
         self._lookback_days = lookback_days
         self._today = today
         self._uniform = uniform
+        self.exchange_status = {e: ExchangePollStatus(exchange=e) for e in exchanges}
+        # One poll at a time: a backfill started from the API must not store the same
+        # announcement at the same moment as the regular poll.
+        self._lock = asyncio.Lock()
 
     def next_wait(self) -> float:
         """Seconds until the next poll: the interval +/- the jitter fraction."""
@@ -73,11 +79,16 @@ class Watcher:
         end = end or self._today()
         start = start or end - timedelta(days=self._lookback_days)
         poll = PollReport()
-        for company in companies or self._companies:
-            for slice_start, slice_end in date_slices(start, end, MAX_WINDOW_DAYS):
-                report = IngestReport()
-                await self._ingest.discover(company, slice_start, slice_end, report)
-                self._take(company, report, poll)
+        async with self._lock:
+            started = utcnow()
+            errors: dict[Exchange, str] = {}
+            for company in companies or self._companies:
+                for slice_start, slice_end in date_slices(start, end, MAX_WINDOW_DAYS):
+                    report = IngestReport()
+                    await self._ingest.discover(company, slice_start, slice_end, report)
+                    self._take(company, report, poll)
+                    errors.update(dict(report.fetch_errors))
+            self._record_exchanges(started, errors)
         log.info(
             "poll_cycle",
             seen=poll.seen,
@@ -88,6 +99,18 @@ class Watcher:
         )
         return poll
 
+    def _record_exchanges(self, started: datetime, errors: dict[Exchange, str]) -> None:
+        """Per exchange: when it was last polled, last fully worked, and the last error."""
+        for exchange, status in self.exchange_status.items():
+            error = errors.get(exchange)
+            self.exchange_status[exchange] = status.model_copy(
+                update={
+                    "last_poll_at": started,
+                    "last_success_at": status.last_success_at if error else started,
+                    "last_error": error,
+                }
+            )
+
     def _take(self, company: Company, report: IngestReport, poll: PollReport) -> None:
         poll.seen += report.seen
         poll.new += len(report.new_filings)
@@ -95,6 +118,7 @@ class Watcher:
             self._bus.publish(
                 FilingDetected(
                     filing_id=filing.id,
+                    company_id=company.id,
                     company=company.name,
                     exchange=filing.exchange,
                     subject=filing.subject,
@@ -108,7 +132,11 @@ class Watcher:
                 self._worker.enqueue(filing.company_id)  # its company's job picks it up
         for error in report.failures:  # e.g. "NSE Infosys Ltd: could not fetch ...: HTTP 503"
             poll.errors.append(error)
-            self._bus.publish(PipelineError(stage="watch", error=error, company=company.name))
+            self._bus.publish(
+                PipelineError(
+                    stage="watch", error=error, company_id=company.id, company=company.name
+                )
+            )
 
 
 def date_slices(start: date, end: date, max_days: int) -> list[tuple[date, date]]:

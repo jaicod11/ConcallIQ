@@ -138,6 +138,16 @@ class Worker:
         self._queue.put_nowait(company_id)
         return True
 
+    @property
+    def queued(self) -> int:
+        """Company jobs waiting for a worker."""
+        return self._queue.qsize()
+
+    @property
+    def running(self) -> int:
+        """Company jobs being worked on right now."""
+        return len(self._running)
+
     async def drain(self) -> None:
         """Wait until every queued company has been processed (used by backfill and tests)."""
         await self._queue.join()
@@ -267,7 +277,13 @@ class Worker:
         await self._publish_changes(company, before, after)
         for failure in failures:
             self._bus.publish(
-                PipelineError(stage=step, error=failure, filing_id=filing.id, company=company.name)
+                PipelineError(
+                    stage=step,
+                    error=failure,
+                    filing_id=filing.id,
+                    company_id=company.id,
+                    company=company.name,
+                )
             )
         return after[filing.id].status != filing.status
 
@@ -298,6 +314,7 @@ class Worker:
             self._bus.publish(
                 SummaryUpdated(
                     filing_id=filing.id,
+                    company_id=company.id,
                     company=company.name,
                     quarter=summary.quarter,
                     models_used=summary.meta.models_used,
@@ -309,7 +326,11 @@ class Worker:
         for failure in report.failures:  # still unavailable: re-queued for later by the stage
             self._bus.publish(
                 PipelineError(
-                    stage="upgrade", error=failure, filing_id=filing.id, company=company.name
+                    stage="upgrade",
+                    error=failure,
+                    filing_id=filing.id,
+                    company_id=company.id,
+                    company=company.name,
                 )
             )
         return False
@@ -350,6 +371,7 @@ class Worker:
             self._bus.publish(
                 FilingStatusChanged(
                     filing_id=filing_id,
+                    company_id=company.id,
                     company=company.name,
                     old_status=old.status if old else None,
                     new_status=now.status,
@@ -361,6 +383,7 @@ class Worker:
                 self._bus.publish(
                     SummaryReady(
                         filing_id=filing_id,
+                        company_id=company.id,
                         company=company.name,
                         quarter=summary.quarter if summary else None,
                         models_used=summary.meta.models_used if summary else [],
@@ -378,6 +401,7 @@ class Worker:
             self._bus.publish(
                 SummaryUpdated(
                     filing_id=canonical.id,
+                    company_id=company.id,
                     company=company.name,
                     quarter=summary.quarter,
                     models_used=summary.meta.models_used,
@@ -394,5 +418,11 @@ class Worker:
             filing.id, f"unexpected error in {step}: {exc!r}", max_attempts=self._max_attempts
         )
         self._bus.publish(
-            PipelineError(stage=step, error=repr(exc), filing_id=filing.id, company=company.name)
+            PipelineError(
+                stage=step,
+                error=repr(exc),
+                filing_id=filing.id,
+                company_id=company.id,
+                company=company.name,
+            )
         )

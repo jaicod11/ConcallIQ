@@ -220,3 +220,8 @@ def test_summarize_plan_shows_budget_and_models_without_an_api_key(
     assert "0/20 used (0 failed), 18 plannable" in primary
     assert "New summaries (1):" in result.output and "-> gemini-3.8-flash" in result.output
     assert "(no API call was made)" in result.output
+
+
+def test_run_is_listed_in_help() -> None:
+    result = runner.invoke(app, ["--help"])
+    assert "run " in result.output and "one process" in result.output

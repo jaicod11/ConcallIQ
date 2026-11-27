@@ -49,6 +49,9 @@ class IngestReport:
     downloaded: list[Filing] = field(default_factory=list)
     duplicates: list[Filing] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    # Exchanges that answered, and (exchange, error) for those that didn't (per company).
+    fetched: set[Exchange] = field(default_factory=set)
+    fetch_errors: list[tuple[Exchange, str]] = field(default_factory=list)
 
     @property
     def seen(self) -> int:
@@ -105,7 +108,9 @@ class IngestService:
                     "fetch_failed", exchange=client.exchange, company=company.name, error=str(exc)
                 )
                 report.failures.append(message)
+                report.fetch_errors.append((client.exchange, message))
                 continue
+            report.fetched.add(client.exchange)
             for announcement in announcements:
                 result = classify(announcement)
                 discovered = DiscoveredFiling(

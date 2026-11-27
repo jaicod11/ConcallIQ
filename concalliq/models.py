@@ -561,6 +561,29 @@ class LLMBudgetStatus(BaseModel):
     resets_at: UtcTimestamp
 
 
+class ExchangePollStatus(BaseModel):
+    """How polling one exchange went lately (for the health endpoint)."""
+
+    exchange: Exchange
+    last_poll_at: UtcTimestamp | None = None  # last time it was asked
+    last_success_at: UtcTimestamp | None = None  # last time every company's request worked
+    last_error: str | None = None  # from the last poll, if one of its requests failed
+
+
+class PipelineStatus(BaseModel):
+    """A snapshot of the running pipeline: the contract with the serve stage's /api/health."""
+
+    started_at: UtcTimestamp | None
+    watcher_enabled: bool
+    exchanges: list[ExchangePollStatus]
+    queued_companies: int  # jobs waiting for a worker
+    running_companies: int  # jobs being worked on
+    filings_by_status: dict[FilingStatus, int]
+    postponed_summaries: int  # EXTRACTED, waiting for the LLM (budget or outage)
+    pending_upgrades: int  # summaries queued to be redone with the primary model
+    llm_budget: list[LLMBudgetStatus]
+
+
 class ConcallSummary(BaseModel):
     filing_id: int
     company: str

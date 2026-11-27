@@ -48,6 +48,26 @@ def version() -> None:
 
 
 @app.command()
+def run() -> None:
+    """Run everything in one process: the API + WebSocket server (API_HOST:API_PORT), the
+    watcher and the workers (same pipeline and daily LLM budget as `watch`), and the built
+    frontend if there is one. Ctrl-C / SIGTERM stop it cleanly."""
+    import uvicorn
+
+    from concalliq.serve import create_app
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    try:
+        server_app = create_app(settings)
+    except WatchlistError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    # log_config=None: keep our structlog setup instead of uvicorn's own logging config.
+    uvicorn.run(server_app, host=settings.api_host, port=settings.api_port, log_config=None)
+
+
+@app.command()
 def watch() -> None:
     """Run the pipeline unattended: poll NSE/BSE, then download, extract and summarise every
     new transcript. Stops cleanly on Ctrl-C / SIGTERM (work in progress resumes next time)."""
