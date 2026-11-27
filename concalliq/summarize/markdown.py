@@ -5,6 +5,8 @@ grounding check. Every item shows its evidence quote, so a reader can check it. 
 kept but flagged (e.g. a term its quote doesn't use) carry a ⚠ marker with the reason.
 """
 
+import re
+
 from concalliq.models import (
     CallSession,
     ConcallSummary,
@@ -163,19 +165,58 @@ def _models(summary: ConcallSummary) -> str:
 
 
 # Short units and the words speakers use for them.
-_UNIT_WORDS = {"bps": "basis point", "bp": "basis point", "bn": "billion", "mn": "million"}
+# Spellings of the same unit, so "44 basis points" already says "bps" and "Rs 90,000 crores"
+# already says "₹ crore". The frontend (frontend/src/format.ts) uses the same table.
+_UNIT_PHRASES = (("basis points", "bps"), ("basis point", "bps"), ("per cent", "%"))
+_UNIT_ALIASES = {
+    "bp": "bps",
+    "percent": "%",
+    "pct": "%",
+    "crores": "crore",
+    "cr": "crore",
+    "lakhs": "lakh",
+    "lac": "lakh",
+    "lacs": "lakh",
+    "mn": "million",
+    "millions": "million",
+    "bn": "billion",
+    "billions": "billion",
+    "rs": "₹",
+    "inr": "₹",
+    "rupee": "₹",
+    "rupees": "₹",
+    "usd": "$",
+    "us": "$",
+}
+_UNIT_TOKEN = re.compile(r"[a-z]+|[%₹$]")
+
+
+def _unit_tokens(text: str) -> set[str]:
+    text = text.lower()
+    for phrase, token in _UNIT_PHRASES:
+        text = text.replace(phrase, f" {token} ")
+    return {_UNIT_ALIASES.get(token, token) for token in _UNIT_TOKEN.findall(text)}
+
+
+def value_with_unit(value: str, unit: str) -> str:
+    """The value, followed by whatever part of the unit it doesn't already say.
+
+    "44 basis points" + "bps" -> "44 basis points"; "1.74" + "%" -> "1.74%" (no space before %);
+    "INR8.3" + "INR per share" -> "INR8.3 per share"; "5.2" + "$ bn" -> "5.2 $ bn". Without
+    the unit, "Large deal TCV 5.2" would hide that it is $ bn (seen with Infosys).
+    """
+    said = _unit_tokens(value)
+    if _unit_tokens(unit) <= said:  # the whole unit ("basis points" = bps) is already there
+        return value
+    missing = [word for word in unit.split() if not _unit_tokens(word) <= said]
+    if not missing:
+        return value
+    suffix = " ".join(missing)
+    return f"{value}{suffix}" if suffix == "%" else f"{value} {suffix}"
 
 
 def _value(metric: KeyMetric) -> str:
-    """The value with its unit, unless the value already says it ("21%", "₹1,234 crore").
-    Without this, "Large deal TCV 5.2" would hide that it is $ bn (seen with Infosys)."""
-    unit = (metric.unit or "").strip()
-    value = metric.value.lower()
-    parts = unit.lower().split()
-    # "₹ crore" is said by "₹1,234 crore"; "bps" by "44 basis points".
-    if all(part in value or _UNIT_WORDS.get(part, part) in value for part in parts):
-        return metric.value
-    return f"{metric.value} {unit}"
+    return value_with_unit(metric.value, metric.unit or "")
 
 
 def _calls(summary: ConcallSummary) -> str:

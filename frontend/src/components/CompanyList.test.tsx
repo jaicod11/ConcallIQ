@@ -29,4 +29,17 @@ describe("CompanyList", () => {
       screen.getByLabelText("new summary"),
     );
   });
+
+  it("marks companies whose latest summary is a fallback model's", () => {
+    render(
+      <CompanyList
+        companies={[company({ latest_fallback: true }), maruti]}
+        selectedId={1}
+        newIds={new Set()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /HDFC Bank Ltd/ })).toHaveTextContent("fallback");
+    expect(screen.getByRole("button", { name: /Maruti/ })).not.toHaveTextContent("fallback");
+  });
 });

@@ -20,7 +20,7 @@ def change(filing_id: int, company_id: int = 1) -> FilingStatusChanged:
 
 async def test_a_slow_client_loses_its_oldest_messages_and_nobody_waits(repo: Repository) -> None:
     bus = EventBus()
-    feed = SummaryFeed(bus, repo, queue_size=2)
+    feed = SummaryFeed(bus, repo, primary_model="gemini-3.8-flash", queue_size=2)
     await feed.start()
     slow, fast = feed.connect(), feed.connect()
     received: list[int] = []
@@ -43,7 +43,7 @@ async def test_a_slow_client_loses_its_oldest_messages_and_nobody_waits(repo: Re
 
 async def test_clients_only_get_their_company(repo: Repository) -> None:
     bus = EventBus()
-    feed = SummaryFeed(bus, repo)
+    feed = SummaryFeed(bus, repo, primary_model="gemini-3.8-flash")
     await feed.start()
     infy, tcs, everyone = feed.connect(company_id=1), feed.connect(company_id=2), feed.connect()
 

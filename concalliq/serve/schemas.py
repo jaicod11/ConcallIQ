@@ -79,7 +79,10 @@ class SummaryResponse(ConcallSummary):
 
     id: int  # the summary's id is its filing's id (one summary per filing)
     company_id: int
-    filing_status: FilingStatus  # SUMMARIZED, or SUPERSEDED once a corrected upload replaced it
+    filing_status: FilingStatus
+    primary_model: str  # the model configured now (GEMINI_MODEL)
+    # Not (only) written by primary_model, or an upgrade is queued: the UI's "fallback" badge.
+    fallback: bool  # SUMMARIZED, or SUPERSEDED once a corrected upload replaced it
     upgrade_pending: bool
     upgrade: UpgradeOut | None = None
 
@@ -101,6 +104,7 @@ class SummaryItem(BaseModel):
     tone: Tone | None
     tldr: list[TldrLine]
     models_used: list[str]
+    fallback: bool  # see SummaryResponse.fallback
     upgrade_pending: bool
     verification: VerificationCounts
     generated_at: UtcTimestamp
@@ -128,6 +132,7 @@ class CompanyOut(BaseModel):
     latest_quarter: str | None = None
     last_call_date: date | None = None
     latest_tone: str | None = None  # positive / neutral / cautious / negative
+    latest_fallback: bool = False  # its latest summary is a fallback model's (sidebar marker)
     # Its newest canonical transcript filing, e.g. SKIPPED "transcript only on company website"
     latest_filing: LatestFilingOut | None = None
 

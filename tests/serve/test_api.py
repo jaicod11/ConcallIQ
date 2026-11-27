@@ -2,11 +2,15 @@
 
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from concalliq.models import SummaryUpgrade
+from concalliq.serve.views import is_fallback
+from tests.factories import make_summary
 from tests.serve.helpers import Seed, seeded_app, settings_for
 from tests.summarize.gemini_stub import LITE, PRIMARY
 
@@ -188,3 +192,37 @@ def test_unknown_routes_and_jobs_use_the_same_error_format(client: TestClient) -
 def test_cors_allows_the_vite_dev_server(client: TestClient) -> None:
     response = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_fallback_is_marked_on_summaries_and_companies(client: TestClient, seed: Seed) -> None:
+    infy = client.get(f"/api/summaries/{seed.ids['nse']}").json()
+    tcs = client.get(f"/api/summaries/{seed.ids['tcs']}").json()
+    assert (infy["fallback"], infy["primary_model"]) == (True, PRIMARY)
+    assert tcs["fallback"] is False
+    by_symbol = {c["nse_symbol"]: c for c in client.get("/api/companies").json()}
+    assert by_symbol["INFY"]["latest_fallback"] is True
+    assert by_symbol["TCS"]["latest_fallback"] is False
+    assert seed.infy is not None
+    [item] = client.get(f"/api/companies/{seed.infy.id}/summaries").json()
+    assert item["fallback"] is True
+
+
+@pytest.mark.parametrize(
+    ("model", "models_used", "upgrade", "fallback"),
+    [
+        (PRIMARY, [PRIMARY], False, False),
+        (PRIMARY, [LITE], False, True),  # an automatic fallback
+        (LITE, [LITE], False, True),  # made while lite was configured (GEMINI_MODEL override)
+        (PRIMARY, [PRIMARY], True, True),  # an upgrade is queued
+        (PRIMARY, [], False, False),  # old summaries without models_used
+    ],
+)
+def test_is_fallback(model: str, models_used: list[str], upgrade: bool, fallback: bool) -> None:
+    summary = make_summary()
+    summary = summary.model_copy(
+        update={
+            "meta": summary.meta.model_copy(update={"model": model, "models_used": models_used})
+        }
+    )
+    queued = SummaryUpgrade(filing_id=1, due_at=datetime.now(UTC), reason="x") if upgrade else None
+    assert is_fallback(summary, queued, PRIMARY) is fallback

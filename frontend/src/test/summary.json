@@ -10,14 +10,33 @@
   "source": "NSE",
   "source_url": "https://nsearchives.nseindia.in/corporate/HDFCBANK_transcript.pdf",
   "tldr": [
-    { "text": "Deposits grew 18.8% year-on-year.", "based_on": ["km1"], "flags": [] },
-    { "text": "Margins should improve from the next quarter.", "based_on": ["qa1"], "flags": ["cites some items that were dropped"] }
+    {
+      "text": "Deposits grew 18.8% year-on-year.",
+      "based_on": [
+        "km1"
+      ],
+      "flags": []
+    },
+    {
+      "text": "Margins should improve from the next quarter.",
+      "based_on": [
+        "qa1"
+      ],
+      "flags": [
+        "cites some items that were dropped"
+      ]
+    }
   ],
   "management_commentary": [
     {
       "id": "mc1",
       "text": "The credit environment continues to stay benign.",
-      "evidence": [{ "quote": "And the credit environment has also been benign for a long time and continues to be benign.", "speaker": "Srinivasan Vaidyanathan" }],
+      "evidence": [
+        {
+          "quote": "And the credit environment has also been benign for a long time and continues to be benign.",
+          "speaker": "Srinivasan Vaidyanathan"
+        }
+      ],
       "flags": []
     }
   ],
@@ -25,8 +44,15 @@
     {
       "id": "g1",
       "text": "The bank targets an LCR between 110% and 120%.",
-      "evidence": [{ "quote": "Yes, we would like to operate between 110 and 120, which we have told you over last few years.", "speaker": "Srinivasan Vaidyanathan" }],
-      "flags": ["term(s) LCR not in its evidence"]
+      "evidence": [
+        {
+          "quote": "Yes, we would like to operate between 110 and 120, which we have told you over last few years.",
+          "speaker": "Srinivasan Vaidyanathan"
+        }
+      ],
+      "flags": [
+        "term(s) LCR not in its evidence"
+      ]
     }
   ],
   "segment_performance": [
@@ -34,7 +60,12 @@
       "id": "seg1",
       "segment": "Retail assets ex agri",
       "notes": "EOP loan growth of about 11.2% in September '26.",
-      "evidence": [{ "quote": "especially for retail assets ex agri, September'26 annual growth is about 11.2%", "speaker": "Sashidhar Jagdishan" }],
+      "evidence": [
+        {
+          "quote": "especially for retail assets ex agri, September'26 annual growth is about 11.2%",
+          "speaker": "Sashidhar Jagdishan"
+        }
+      ],
       "flags": []
     }
   ],
@@ -46,7 +77,12 @@
       "context": "including a 4 percentage point lift from FCNR (B)",
       "period": "Q2 FY27",
       "unit": "%",
-      "evidence": [{ "quote": "Deposits increased 18.8% year-on-year on a reported basis.", "speaker": "Sashidhar Jagdishan" }],
+      "evidence": [
+        {
+          "quote": "Deposits increased 18.8% year-on-year on a reported basis.",
+          "speaker": "Sashidhar Jagdishan"
+        }
+      ],
       "flags": []
     },
     {
@@ -56,8 +92,45 @@
       "context": "",
       "period": "",
       "unit": "$ bn",
-      "evidence": [{ "quote": "Our large deals were another standout at $5.2 bn for the quarter.", "speaker": "Salil Parekh" }],
-      "flags": ["term(s) TCV not in its evidence"]
+      "evidence": [
+        {
+          "quote": "Our large deals were another standout at $5.2 bn for the quarter.",
+          "speaker": "Salil Parekh"
+        }
+      ],
+      "flags": [
+        "term(s) TCV not in its evidence"
+      ]
+    },
+    {
+      "id": "km3",
+      "metric": "Credit costs",
+      "value": "44 basis points",
+      "context": "",
+      "period": "Q2 FY27",
+      "unit": "bps",
+      "evidence": [
+        {
+          "quote": "Credit costs remain low at 44 basis points.",
+          "speaker": "Sashidhar Jagdishan"
+        }
+      ],
+      "flags": []
+    },
+    {
+      "id": "km4",
+      "metric": "Cost to assets",
+      "value": "1.74",
+      "context": "",
+      "period": "",
+      "unit": "%",
+      "evidence": [
+        {
+          "quote": "our cost to assets is at about 1.74, 1.73 thereabouts",
+          "speaker": "Srinivasan Vaidyanathan"
+        }
+      ],
+      "flags": []
     }
   ],
   "notable_qa": [
@@ -67,31 +140,67 @@
       "answer": "The trajectory will be upward from the next quarter.",
       "asked_by": "Parag Thakkar (Fort Capital)",
       "session": "earnings_call",
-      "evidence": [{ "quote": "The trajectory will be upward from the next quarter onwards.", "speaker": "Sashidhar Jagdishan" }],
-      "flags": []
+      "evidence": [
+        {
+          "quote": "The trajectory will be upward from the next quarter onwards.",
+          "speaker": "Sashidhar Jagdishan"
+        }
+      ],
+      "flags": [
+        "term(s) tailwind not in its evidence"
+      ]
     }
   ],
   "risks": [
     {
       "id": "r1",
       "text": "Priority sector assets for small farmers are scarce.",
-      "evidence": [{ "quote": "It's very scarce. So, it's not available. The cost is high, right?", "speaker": "Srinivasan Vaidyanathan" }],
+      "evidence": [
+        {
+          "quote": "It's very scarce. So, it's not available. The cost is high, right?",
+          "speaker": "Srinivasan Vaidyanathan"
+        }
+      ],
       "flags": []
     }
   ],
   "sources": [
-    { "kind": "exchange_filing", "exchange": "NSE", "url": "https://nsearchives.nseindia.in/corporate/HDFCBANK_transcript.pdf", "filing_id": 14, "note": "" },
-    { "kind": "exchange_filing", "exchange": "BSE", "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/d7e45614.pdf", "filing_id": 43, "note": "duplicate" }
+    {
+      "kind": "exchange_filing",
+      "exchange": "NSE",
+      "url": "https://nsearchives.nseindia.in/corporate/HDFCBANK_transcript.pdf",
+      "filing_id": 14,
+      "note": ""
+    },
+    {
+      "kind": "exchange_filing",
+      "exchange": "BSE",
+      "url": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/d7e45614.pdf",
+      "filing_id": 43,
+      "note": "duplicate"
+    }
   ],
-  "tone": { "label": "positive", "score": 0.6, "rationale": "Asset quality stayed pristine." },
+  "tone": {
+    "label": "positive",
+    "score": 0.6,
+    "rationale": "Asset quality stayed pristine."
+  },
   "meta": {
     "model": "gemini-3.8-flash",
-    "models_used": ["gemini-3.5-flash-lite"],
+    "models_used": [
+      "gemini-3.5-flash-lite"
+    ],
     "prompt_version": "v3",
     "chunk_count": 1,
     "llm_calls": 2,
     "generated_at": "2026-11-27T08:10:00Z",
-    "verification": { "kept": 30, "dropped": 1, "flagged": 5, "dropped_items": [], "flagged_items": [] }
+    "verification": {
+      "kept": 30,
+      "dropped": 1,
+      "flagged": 5,
+      "dropped_items": [],
+      "flagged_items": []
+    }
   },
   "filing_status": "SUMMARIZED",
   "upgrade_pending": true,
@@ -99,5 +208,7 @@
     "due_at": "2026-11-27T08:00:00Z",
     "due_at_ist": "13:30 IST on 27 Nov 2026",
     "reason": "written by gemini-3.5-flash-lite"
-  }
+  },
+  "primary_model": "gemini-3.8-flash",
+  "fallback": true
 }

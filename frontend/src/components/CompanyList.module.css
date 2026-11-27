@@ -35,3 +35,11 @@
 }
 .sector, .none { font-size: 0.8rem; color: var(--muted); }
 .latest { font-size: 0.85rem; }
+.fallback {
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--amber);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 0.4em;
+}

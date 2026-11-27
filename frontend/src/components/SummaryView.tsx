@@ -3,7 +3,7 @@
 // only partly back carry a ⚠ with the reason.
 import type { ReactNode } from "react";
 import { markdownUrl } from "../api";
-import { byFallback, formatDate } from "../format";
+import { formatDate, valueWithUnit } from "../format";
 import type { Grounded, KeyMetric, NotableQA, SegmentNote, Summary, SummaryItem, SummaryPoint } from "../types";
 import styles from "./SummaryView.module.css";
 import { ToneBadge } from "./ToneBadge";
@@ -59,7 +59,6 @@ export function SummaryView({ summary, quarters, onSelectQuarter, updateNote }: 
 function Header({ summary, quarters, onSelectQuarter }: Omit<Props, "updateNote">) {
   const { meta } = summary;
   const models = meta.models_used.length > 0 ? meta.models_used : [meta.model];
-  const fallback = byFallback(models, meta.model);
   return (
     <header className={styles.header}>
       <div className={styles.titleRow}>
@@ -92,8 +91,11 @@ function Header({ summary, quarters, onSelectQuarter }: Omit<Props, "updateNote"
       </p>
       <p className={styles.provenance}>
         <span>Model: {models.join(", ")}</span>
-        {fallback && (
-          <span className={styles.fallback}>
+        {summary.fallback && (
+          <span
+            className={styles.fallback}
+            title={`Not written by the primary model ${summary.primary_model}. ${summary.upgrade?.reason ?? ""}`}
+          >
             fallback model
             {summary.upgrade ? ` — upgrade pending until ${summary.upgrade.due_at_ist}` : ""}
           </span>
@@ -129,13 +131,15 @@ function Flag({ reasons }: { reasons: string[] }) {
   );
 }
 
-/** An item that expands to its evidence quotes (and its flags, if any). */
-function Item({ item, children }: { item: Grounded; children: ReactNode }) {
+/** An item that expands to its evidence quotes (and its flags, if any). The ⚠ goes at the
+ * end of the item's text, unless `ownFlag`: then the children place it themselves (Q&A puts
+ * it at the end of the answer). */
+function Item({ item, children, ownFlag = false }: { item: Grounded; children: ReactNode; ownFlag?: boolean }) {
   return (
     <details className={styles.item}>
       <summary>
         {children}
-        <Flag reasons={item.flags} />
+        {!ownFlag && <Flag reasons={item.flags} />}
       </summary>
       <div className={styles.evidence}>
         {item.flags.length > 0 && (
@@ -205,7 +209,7 @@ function Metrics({ items }: { items: KeyMetric[] }) {
               <td>
                 <Item item={item}>{item.metric}</Item>
               </td>
-              <td>{withUnit(item)}</td>
+              <td>{valueWithUnit(item.value, item.unit)}</td>
               <td>{item.period || "—"}</td>
               <td>{item.context || "—"}</td>
             </tr>
@@ -221,7 +225,7 @@ function QuestionsAndAnswers({ items }: { items: NotableQA[] }) {
   return (
     <Section title="Notable Q&A">
       {items.map((item) => (
-        <Item key={item.id || item.question} item={item}>
+        <Item key={item.id || item.question} item={item} ownFlag>
           <span className={styles.qa}>
             <span>
               <strong>Q</strong>
@@ -230,22 +234,13 @@ function QuestionsAndAnswers({ items }: { items: NotableQA[] }) {
             </span>
             <span>
               <strong>A:</strong> {item.answer}
+              <Flag reasons={item.flags} />
             </span>
           </span>
         </Item>
       ))}
     </Section>
   );
-}
-
-/** "5.2" with unit "$ bn" -> "5.2 $ bn"; "21%" stays "21%" (as the Markdown renderer does). */
-function withUnit(metric: KeyMetric): string {
-  const value = metric.value.toLowerCase();
-  const said = metric.unit
-    .toLowerCase()
-    .split(/\s+/)
-    .every((part) => !part || value.includes(part));
-  return said ? metric.value : `${metric.value} ${metric.unit}`;
 }
 
 function downloadJson(summary: Summary) {

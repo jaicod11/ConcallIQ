@@ -59,9 +59,12 @@ class FeedClient:
 
 
 class SummaryFeed:
-    def __init__(self, bus: EventBus, repo: Repository, *, queue_size: int = 100) -> None:
+    def __init__(
+        self, bus: EventBus, repo: Repository, *, primary_model: str, queue_size: int = 100
+    ) -> None:
         self._bus = bus
         self._repo = repo
+        self._primary_model = primary_model
         self._queue_size = queue_size
         self._clients: set[FeedClient] = set()
         self._subscription: Subscription | None = None
@@ -101,7 +104,8 @@ class SummaryFeed:
             filing = await self._repo.get_filing(summary.filing_id)
             if filing is not None:
                 upgrade = upgrades.get(summary.filing_id)
-                items.append(full_summary(summary, filing, upgrade).model_dump(mode="json"))
+                full = full_summary(summary, filing, upgrade, self._primary_model)
+                items.append(full.model_dump(mode="json"))
         return envelope(
             "hello",
             {"server_time": utcnow().isoformat(), "company_id": company_id, "recent": items},
@@ -112,7 +116,7 @@ class SummaryFeed:
         payload = event.payload
         if event.type in (EventType.SUMMARY_READY, EventType.SUMMARY_UPDATED):
             assert isinstance(payload, SummaryReady)
-            summary = await summary_response(self._repo, payload.filing_id)
+            summary = await summary_response(self._repo, payload.filing_id, self._primary_model)
             if summary is None:
                 return None
             data = summary.model_dump(mode="json")

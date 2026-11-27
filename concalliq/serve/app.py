@@ -40,7 +40,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with factory(settings) as pipeline:
-            feed = SummaryFeed(pipeline.bus, pipeline.repo, queue_size=settings.event_queue_size)
+            feed = SummaryFeed(
+                pipeline.bus,
+                pipeline.repo,
+                primary_model=settings.gemini_model,
+                queue_size=settings.event_queue_size,
+            )
             jobs = BackfillJobs(pipeline)
             app.state.settings = settings
             app.state.pipeline = pipeline

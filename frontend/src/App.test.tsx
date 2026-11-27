@@ -61,6 +61,7 @@ describe("App", () => {
     const upgraded = {
       ...summary,
       meta: { ...summary.meta, models_used: ["gemini-3.8-flash"] },
+      fallback: false,
       upgrade_pending: false,
       upgrade: null,
       update_reason: "redone with gemini-3.8-flash",

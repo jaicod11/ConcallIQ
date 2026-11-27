@@ -1,0 +1,22 @@
+# Keep secrets, runtime data and local build output out of the image (and the build context).
+.env
+.env.*
+data/
+.git/
+.venv/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage*
+htmlcov/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+tests/
+samples/
+examples/
+CLAUDE.md
+.DS_Store
+.idea/
+.vscode/

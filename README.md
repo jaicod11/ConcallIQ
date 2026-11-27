@@ -12,8 +12,32 @@ Results are served over a REST API, a WebSocket feed and a React UI.
 
 ## Quick start
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (`brew install uv`). Scanned PDFs
-need Tesseract for OCR (`brew install tesseract`); text PDFs don't.
+**With Docker** (nothing else to install):
+
+```bash
+cp .env.example .env            # then fill in GEMINI_API_KEY
+docker compose up --build       # UI on http://localhost:8000, /api/health, ws://localhost:8000/ws/summaries
+docker compose down             # stops cleanly (Ctrl-C does too)
+```
+
+One container runs the watcher, the workers, the API, the WebSocket and the UI. `./data` is
+mounted, so the database, PDFs, transcripts and summaries survive restarts. Settings come from
+`.env`; the container's own paths and `API_HOST=0.0.0.0` are set in `docker-compose.yml`. To
+look around without spending Gemini quota, point it at an env file without the key and a
+copy of the data: `CONCALLIQ_ENV_FILE=my-test.env CONCALLIQ_DATA=/tmp/data-copy docker compose up`.
+Tesseract (OCR for scanned PDFs) is included in the image.
+
+**With make** (needs uv and Node 20+):
+
+```bash
+make setup      # Python .venv (uv) + frontend node_modules
+make run        # builds the UI if it isn't built yet, then everything on http://127.0.0.1:8000
+make dev        # backend (no Gemini key: no quota spent) + Vite dev server on :5173
+make test       # pytest + vitest
+```
+
+**By hand:** requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+Scanned PDFs need Tesseract for OCR (`brew install tesseract`); text PDFs don't.
 
 ```bash
 uv sync                      # creates .venv and installs everything (incl. dev tools)

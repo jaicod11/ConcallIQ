@@ -27,6 +27,11 @@ export function CompanyList({ companies, selectedId, newIds, onSelect }: Props) 
                 {newIds.has(company.id) && (
                   <span className={styles.newDot} title="New summary" aria-label="new summary" />
                 )}
+                {company.latest_fallback && (
+                  <span className={styles.fallback} title="Written by a fallback model; it will be redone with the primary model">
+                    fallback
+                  </span>
+                )}
               </span>
               <span className={styles.sector}>{company.sector}</span>
               {company.latest_quarter ? (

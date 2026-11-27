@@ -42,6 +42,8 @@ uv run pytest --cov --cov-report=term-missing
 uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
+docker compose up --build                                         # everything in a container on :8000
+make setup | make run | make dev | make test | make lint          # plain-Python shortcuts (Makefile)
 uv run python -m concalliq run                                    # THE command: API + WebSocket + pipeline
 uv run python -m concalliq watch                                  # pipeline only, no web server
 uv run python examples/ws_client.py [--company INFY]              # follow new summaries live
@@ -247,6 +249,32 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   - Tests: Vitest + Testing Library (jsdom), `src/test/fixtures.ts` (a fixture summary JSON,
     `mockApi` fetch router, `MockWebSocket`). ESLint flat config incl. the React Compiler rules
     (`react-hooks` v7: no setState called synchronously inside an effect).
+- **Rendering rules shared by both renderers** (`summarize/markdown.py value_with_unit` and
+  `frontend/src/format.ts valueWithUnit`, same alias table, same test cases): a key metric's
+  unit is appended only for the words the value doesn't already say (% = percent, bps = basis
+  points, crore = crores = Cr, ₹ = Rs = INR, million = mn, billion = bn ...), never a space
+  before %. Fix display issues in the renderers, never in the stored data.
+- **Fallback marking:** `serve/views.is_fallback` = an upgrade is queued, or any of
+  `meta.models_used` (else `meta.model`) isn't the *configured* GEMINI_MODEL; exposed as
+  `fallback` (+ `primary_model`) on summaries and list items and `latest_fallback` on companies.
+  A manual GEMINI_MODEL override counts too (the six lite summaries of 26 Nov).
+- **Docker** (Phase 7a): multi-stage `Dockerfile` (node:26-slim builds the UI; python:3.12-slim
+  + tesseract-ocr; `uv sync --frozen` from uv.lock with uv 0.11.19 mounted only at build time,
+  cache mount: no uv or cache in the image; non-root uid 1000; ~1 GB, of which PyMuPDF 2.x
+  with its onnxruntime/numpy is ~250 MB). `docker-compose.yml`: one service, env from .env
+  (`CONCALLIQ_ENV_FILE` to pick another), `environment` pins the container layout
+  (API_HOST=0.0.0.0, DATA_DIR=/app/data, ...) over .env, ./data mounted (`CONCALLIQ_DATA` to
+  pick another), port 8000 (`CONCALLIQ_PORT`), healthcheck on /api/health, `init: true`,
+  stop_grace_period 40s, restart unless-stopped. Outside Docker API_HOST stays 127.0.0.1.
+  **Never test Docker with the real key:** ./data is mounted, so the queued summary upgrades
+  would start. Test with `CONCALLIQ_ENV_FILE=<a copy of .env.example> CONCALLIQ_DATA=<a copy
+  of data/> docker compose up --build`. Verified on Apple Silicon (linux/arm64) 2026-11-27.
+- **Makefile:** `setup` (uv sync + npm install), `run` (builds frontend/dist only if missing,
+  so it works from a fresh clone), `build`, `dev` (backend with an empty GEMINI_API_KEY + Vite;
+  `make -j2`), `test` (pytest + vitest), `lint`.
+- **Secrets:** .env is gitignored; checked 2026-11-27 that the key (53 chars, not the old
+  `AIza...` form, so check by exact value, never print it) appears in no file but .env, not in
+  git history, not in the Docker image.
 - **README still to write (later):** free-tier limits (20/day/model, reset time), expected calls
   per transcript (chunks + 1 at 16k tokens: ~2 for one session, ~3 for media + earnings call;
   15 for the six current transcripts), and how a reviewer runs it with their own key

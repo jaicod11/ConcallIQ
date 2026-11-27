@@ -37,9 +37,55 @@ export const STATUS_LABEL: Record<FilingStatus, string> = {
   SUPERSEDED: "superseded",
 };
 
-/** Was the summary written (partly) by a model other than the configured primary one? */
-export function byFallback(models: string[], primary: string): boolean {
-  return models.some((model) => model !== primary);
+// Spellings of the same unit, so "44 basis points" already says "bps" and "Rs 90,000 crores"
+// already says "₹ crore". The same table as concalliq/summarize/markdown.py.
+const UNIT_PHRASES: [string, string][] = [
+  ["basis points", "bps"],
+  ["basis point", "bps"],
+  ["per cent", "%"],
+];
+const UNIT_ALIASES: Record<string, string> = {
+  bp: "bps",
+  percent: "%",
+  pct: "%",
+  crores: "crore",
+  cr: "crore",
+  lakhs: "lakh",
+  lac: "lakh",
+  lacs: "lakh",
+  mn: "million",
+  millions: "million",
+  bn: "billion",
+  billions: "billion",
+  rs: "₹",
+  inr: "₹",
+  rupee: "₹",
+  rupees: "₹",
+  usd: "$",
+  us: "$",
+};
+
+function unitTokens(text: string): Set<string> {
+  let lower = text.toLowerCase();
+  for (const [phrase, token] of UNIT_PHRASES) lower = lower.split(phrase).join(` ${token} `);
+  const tokens = lower.match(/[a-z]+|[%₹$]/g) ?? [];
+  return new Set(tokens.map((token) => UNIT_ALIASES[token] ?? token));
+}
+
+const isSubset = (part: Set<string>, whole: Set<string>) => [...part].every((t) => whole.has(t));
+
+/**
+ * The value followed by whatever part of the unit it doesn't already say: "44 basis points" +
+ * "bps" -> "44 basis points"; "1.74" + "%" -> "1.74%" (never a space before %);
+ * "INR8.3" + "INR per share" -> "INR8.3 per share"; "5.2" + "$ bn" -> "5.2 $ bn".
+ */
+export function valueWithUnit(value: string, unit: string): string {
+  const said = unitTokens(value);
+  if (isSubset(unitTokens(unit), said)) return value;
+  const missing = unit.split(/\s+/).filter((word) => word && !isSubset(unitTokens(word), said));
+  if (missing.length === 0) return value;
+  const suffix = missing.join(" ");
+  return suffix === "%" ? `${value}%` : `${value} ${suffix}`;
 }
 
 /** One line for a company without a summary: where its latest transcript filing stands. */

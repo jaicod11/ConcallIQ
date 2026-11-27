@@ -121,6 +121,9 @@ export interface Summary {
   tone: Tone | null;
   meta: SummaryMeta;
   filing_status: FilingStatus;
+  primary_model: string; // the model configured now
+  /** Not (only) written by primary_model, or an upgrade is queued: show the fallback badge. */
+  fallback: boolean;
   upgrade_pending: boolean;
   upgrade: Upgrade | null;
 }
@@ -133,6 +136,7 @@ export interface SummaryItem {
   call_date: string | null;
   tone: Tone | null;
   models_used: string[];
+  fallback: boolean;
   upgrade_pending: boolean;
   verification: { kept: number; dropped: number; flagged: number };
 }
@@ -156,6 +160,7 @@ export interface Company {
   latest_quarter: string | null;
   last_call_date: string | null;
   latest_tone: Tone["label"] | null;
+  latest_fallback: boolean; // its latest summary is a fallback model's
   latest_filing: LatestFiling | null;
 }
 

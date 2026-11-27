@@ -45,6 +45,11 @@ def _repo(request: Request) -> Repository:
     return request.app.state.repo
 
 
+def _primary(request: Request) -> str:
+    """The configured primary LLM model: summaries by any other are marked as fallbacks."""
+    return request.app.state.settings.gemini_model
+
+
 @router.get("/health", response_model=HealthResponse)
 async def health(request: Request) -> HealthResponse:
     """Is it running: polls per exchange, the queue, filings by status, the LLM budget."""
@@ -70,7 +75,7 @@ async def health(request: Request) -> HealthResponse:
 @router.get("/companies", response_model=list[CompanyOut])
 async def companies(request: Request) -> list[CompanyOut]:
     """The watchlist, each with its latest summarised quarter, call date and tone."""
-    return await company_outs(_repo(request))
+    return await company_outs(_repo(request), _primary(request))
 
 
 @router.get(
@@ -85,14 +90,14 @@ async def company_summaries(
         raise ApiError.not_found(f"no company {company_id}")
     upgrades = await repo.list_summary_upgrades()
     summaries = await repo.list_summaries(company_id=company_id, limit=limit)
-    return [summary_item(s, upgrades.get(s.filing_id)) for s in summaries]
+    return [summary_item(s, upgrades.get(s.filing_id), _primary(request)) for s in summaries]
 
 
 @router.get("/summaries/{summary_id}", response_model=SummaryResponse, responses=NOT_FOUND)
 async def summary(request: Request, summary_id: int) -> SummaryResponse:
     """One full summary: items with evidence and ⚠ flags, verification stats, models used,
     and whether it is queued to be redone with the primary model."""
-    found = await summary_response(_repo(request), summary_id)
+    found = await summary_response(_repo(request), summary_id, _primary(request))
     if found is None:
         raise ApiError.not_found(f"no summary {summary_id}")
     return found

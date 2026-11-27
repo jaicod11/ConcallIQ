@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from concalliq.models import CallSession, KeyMetric
-from concalliq.summarize.markdown import render_markdown
+from concalliq.summarize.markdown import render_markdown, value_with_unit
 from tests.factories import make_summary
 
 SNAPSHOT = Path(__file__).parents[1] / "fixtures" / "summary_snapshot.md"
@@ -71,6 +71,13 @@ def test_footer_counts_answers_served_from_the_cache() -> None:
         ("21%", "%", "| 21% |"),  # already in the value: not repeated
         ("₹1,234 crore", "₹ crore", "| ₹1,234 crore |"),  # said, just not side by side
         ("19.32", "INR", "| 19.32 INR |"),
+        ("1.74", "%", "| 1.74% |"),  # never a space before %
+        ("INR8.3", "INR per share", "| INR8.3 per share |"),  # only the part not said yet
+        ("Rs 90,000 crores", "Rs crore", "| Rs 90,000 crores |"),  # crores = crore, Rs = ₹
+        ("₹5,000 Cr", "₹ crore", "| ₹5,000 Cr |"),
+        ("$928 mn", "$ million", "| $928 mn |"),
+        ("4.18 per cent", "%", "| 4.18 per cent |"),
+        ("60,900", "Rs. Crores", "| 60,900 Rs. Crores |"),
         ("44 basis points", "bps", "| 44 basis points |"),  # HDFC Bank: not "... bps"
         ("1.74", "", "| 1.74 |"),
     ],
@@ -93,3 +100,18 @@ def test_flagged_items_carry_a_marker_and_the_reason() -> None:
     )
     assert "| Revenue ⚠ | ₹1,234 crore |" in rendered  # marker in the table...
     assert "- **Revenue** ⚠ *(check: metric name 'X' not backed)*" in rendered  # ...reason below
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "shown"),
+    [
+        ("44 basis points", "bps", "44 basis points"),
+        ("40 bps", "basis points", "40 bps"),
+        ("1.74", "%", "1.74%"),
+        ("10.5%", "percent", "10.5%"),
+        ("5.2", "$ bn", "5.2 $ bn"),
+        ("1,234", "", "1,234"),
+    ],
+)
+def test_value_with_unit(value: str, unit: str, shown: str) -> None:
+    assert value_with_unit(value, unit) == shown

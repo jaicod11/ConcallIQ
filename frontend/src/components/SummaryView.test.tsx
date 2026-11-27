@@ -83,6 +83,7 @@ describe("SummaryView", () => {
     show({
       ...summary,
       meta: { ...summary.meta, models_used: ["gemini-3.8-flash"] },
+      fallback: false,
       upgrade_pending: false,
       upgrade: null,
     });
@@ -99,5 +100,32 @@ describe("SummaryView", () => {
   it("has no quarter switcher for a single summary", () => {
     show();
     expect(screen.queryByLabelText(/Quarter/)).not.toBeInTheDocument();
+  });
+
+  it("shows the badge for a summary made while another model was configured", () => {
+    // The six lite summaries of 26 Nov: lite was GEMINI_MODEL then, so meta.model is lite too.
+    show({
+      ...summary,
+      meta: { ...summary.meta, model: "gemini-3.5-flash-lite", models_used: ["gemini-3.5-flash-lite"] },
+      fallback: true,
+    });
+    expect(
+      screen.getByText("fallback model — upgrade pending until 13:30 IST on 27 Nov 2026"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows units once, and never a space before %", () => {
+    show();
+    const metrics = within(screen.getByRole("table"));
+    expect(metrics.getByText("44 basis points")).toBeInTheDocument(); // not "44 basis points bps"
+    expect(metrics.getByText("1.74%")).toBeInTheDocument(); // not "1.74 %"
+  });
+
+  it("puts a Q&A item's ⚠ at the end of the answer, with the reason on hover", () => {
+    show();
+    const answer = screen.getByText(/The trajectory will be upward from the next quarter\./);
+    const flag = screen.getByLabelText("Check: term(s) tailwind not in its evidence");
+    expect(answer).toContainElement(flag); // inline, not on a line of its own
+    expect(flag).toHaveAttribute("title", "term(s) tailwind not in its evidence");
   });
 });

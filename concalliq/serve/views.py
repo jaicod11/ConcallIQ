@@ -37,28 +37,48 @@ async def find_company(repo: Repository, code: str) -> Company | None:
     return next((c for c in companies if str(c.id) == wanted), None)
 
 
-async def summary_response(repo: Repository, filing_id: int) -> SummaryResponse | None:
+async def summary_response(
+    repo: Repository, filing_id: int, primary_model: str
+) -> SummaryResponse | None:
     summary = await repo.get_summary(filing_id)
     filing = await repo.get_filing(filing_id)
     if summary is None or filing is None:
         return None
-    return full_summary(summary, filing, await repo.get_summary_upgrade(filing_id))
+    upgrade = await repo.get_summary_upgrade(filing_id)
+    return full_summary(summary, filing, upgrade, primary_model)
 
 
 def full_summary(
-    summary: ConcallSummary, filing: Filing, upgrade: SummaryUpgrade | None
+    summary: ConcallSummary,
+    filing: Filing,
+    upgrade: SummaryUpgrade | None,
+    primary_model: str,
 ) -> SummaryResponse:
     return SummaryResponse(
         **summary.model_dump(),
         id=summary.filing_id,
         company_id=filing.company_id,
         filing_status=filing.status,
+        primary_model=primary_model,
+        fallback=is_fallback(summary, upgrade, primary_model),
         upgrade_pending=upgrade is not None,
         upgrade=_upgrade(upgrade),
     )
 
 
-def summary_item(summary: ConcallSummary, upgrade: SummaryUpgrade | None) -> SummaryItem:
+def is_fallback(
+    summary: ConcallSummary, upgrade: SummaryUpgrade | None, primary_model: str
+) -> bool:
+    """Not (only) written by the configured primary model: an upgrade is queued, or another
+    model wrote it, by an automatic fallback or because another model was configured then
+    (the six lite summaries of 26 Nov 2026 were made with a GEMINI_MODEL override)."""
+    models = summary.meta.models_used or [summary.meta.model]
+    return upgrade is not None or any(model != primary_model for model in models)
+
+
+def summary_item(
+    summary: ConcallSummary, upgrade: SummaryUpgrade | None, primary_model: str
+) -> SummaryItem:
     check = summary.meta.verification
     return SummaryItem(
         id=summary.filing_id,
@@ -69,6 +89,7 @@ def summary_item(summary: ConcallSummary, upgrade: SummaryUpgrade | None) -> Sum
         tone=summary.tone,
         tldr=summary.tldr,
         models_used=summary.meta.models_used or [summary.meta.model],
+        fallback=is_fallback(summary, upgrade, primary_model),
         upgrade_pending=upgrade is not None,
         verification=VerificationCounts(
             kept=check.kept, dropped=check.dropped, flagged=check.flagged
@@ -77,8 +98,9 @@ def summary_item(summary: ConcallSummary, upgrade: SummaryUpgrade | None) -> Sum
     )
 
 
-async def company_outs(repo: Repository) -> list[CompanyOut]:
+async def company_outs(repo: Repository, primary_model: str) -> list[CompanyOut]:
     """The watchlist, each with its latest summary's quarter, call date and tone."""
+    upgrades = await repo.list_summary_upgrades()
     result = []
     for company in await repo.list_companies():
         summaries = await repo.list_summaries(company_id=company.id, limit=1000)
@@ -98,6 +120,9 @@ async def company_outs(repo: Repository) -> list[CompanyOut]:
                 latest_quarter=latest.quarter if latest else None,
                 last_call_date=latest.call_date if latest else None,
                 latest_tone=latest.tone.label if latest and latest.tone else None,
+                latest_fallback=bool(
+                    latest and is_fallback(latest, upgrades.get(latest.filing_id), primary_model)
+                ),
                 latest_filing=(
                     LatestFilingOut(
                         id=filing.id,

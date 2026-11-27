@@ -17,6 +17,7 @@ export function company(overrides: Partial<Company> = {}): Company {
     latest_quarter: "Q2 FY27",
     last_call_date: "2026-10-17",
     latest_tone: "positive",
+    latest_fallback: false,
     latest_filing: null,
     ...overrides,
   };
@@ -49,6 +50,7 @@ export function item(overrides: Partial<SummaryItem> = {}): SummaryItem {
     call_date: "2026-10-17",
     tone: summary.tone,
     models_used: ["gemini-3.5-flash-lite"],
+    fallback: true,
     upgrade_pending: true,
     verification: { kept: 30, dropped: 1, flagged: 5 },
     ...overrides,
