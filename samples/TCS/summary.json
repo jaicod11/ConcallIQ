@@ -586,7 +586,8 @@
     "rationale": "Management expressed confidence in medium-term growth momentum and expansion in AI revenue, despite selective demand environment scrutiny and near-term acquisition margin headwinds."
   },
   "meta": {
-    "model": "gemini-3.8-flash",
+    "model": "gemini-3.6-flash",
+    "primary_model": "gemini-3.8-flash",
     "prompt_version": "v3",
     "chunk_count": 1,
     "llm_calls": 2,

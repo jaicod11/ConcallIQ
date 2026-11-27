@@ -1,320 +1,469 @@
 # ConcallIQ
 
-A real-time pipeline that watches NSE and BSE corporate announcements for earnings
-conference-call ("concall") transcripts from a watchlist of companies, extracts the transcript
-text, and produces a faithful, structured AI summary (JSON + Markdown) with Google Gemini.
-Results are served over a REST API, a WebSocket feed and a React UI.
+ConcallIQ watches the NSE and BSE announcement feeds for earnings-call ("concall") transcripts
+of a watchlist of eight listed Indian companies. When one is filed, it downloads the PDF, turns
+it into clean, speaker-attributed text and writes a structured summary with Google Gemini, in
+which every statement carries a verbatim quote that code checks against the transcript. Each
+summary is saved as JSON and Markdown, served over a REST API, pushed to any subscriber over a
+WebSocket and shown in a small React UI. One command runs all of it.
 
-> **Status: Phase 6 (UI).** `python -m concalliq run` is one process for everything: it polls
-> NSE/BSE, runs every new transcript through download → extract → summarise (Gemini map-reduce
-> with a grounding check in code, within the free tier's daily budget), and serves a REST API,
-> a WebSocket feed of new summaries and a small React UI that updates live.
+```mermaid
+flowchart LR
+    NSE[NSE announcements API]
+    BSE[BSE announcements API]
+    Gemini[Gemini API]
+    subgraph app["One process: python -m concalliq run"]
+        W["Watcher<br/>polls every ~2 min"]
+        I["1 · Ingest<br/>classify, de-duplicate, download"]
+        E["2 · Extract<br/>text, OCR, speaker turns, quarter"]
+        S["3 · Summarize<br/>map-reduce + grounding check"]
+        DB[("SQLite<br/>via Repository")]
+        BUS{{"Event bus"}}
+        API["4 · REST API"]
+        WS["4 · WebSocket feed"]
+        UI["React UI"]
+    end
+    NSE --> W
+    BSE --> W
+    W -->|"new filings, one job per company"| I --> E --> S
+    S <--> Gemini
+    I <--> DB
+    E <--> DB
+    S <--> DB
+    W -. events .-> BUS
+    S -. events .-> BUS
+    BUS --> WS
+    DB --> API
+    API --> UI
+    WS --> UI
+    WS --> Sub["any subscriber"]
+```
+
+The four stages only talk through shared pydantic models (`concalliq/models.py`) and the
+storage layer: no stage imports another. The pipeline (watcher, worker pool, event bus) wires
+them together, and the serve stage runs the pipeline inside the web server's process.
 
 ## Quick start
 
-**With Docker** (nothing else to install):
+### Prerequisites
+
+- **Docker Desktop** for the one-command start. Or, without Docker: Python 3.11+ with
+  [uv](https://docs.astral.sh/uv/), Node 20.19+ (or 22.12+), and `brew install tesseract`
+  (OCR, only used for scanned PDFs; the Docker image already has it).
+- Optionally a **Gemini API key**: create one in Google AI Studio (aistudio.google.com, "Get API
+  key"); the free tier is enough. Without a key everything runs except the summaries
+  themselves: filings are found, downloaded and extracted, and wait as `EXTRACTED` until a key
+  is set.
+
+### 1. Configure
 
 ```bash
-cp .env.example .env            # then fill in GEMINI_API_KEY
-docker compose up --build       # UI on http://localhost:8000, /api/health, ws://localhost:8000/ws/summaries
-docker compose down             # stops cleanly (Ctrl-C does too)
+cp .env.example .env
 ```
 
-One container runs the watcher, the workers, the API, the WebSocket and the UI. `./data` is
-mounted, so the database, PDFs, transcripts and summaries survive restarts. Settings come from
-`.env`; the container's own paths and `API_HOST=0.0.0.0` are set in `docker-compose.yml`. To
-look around without spending Gemini quota, point it at an env file without the key and a
-copy of the data: `CONCALLIQ_ENV_FILE=my-test.env CONCALLIQ_DATA=/tmp/data-copy docker compose up`.
-Tesseract (OCR for scanned PDFs) is included in the image.
+In `.env`, set `GEMINI_API_KEY=` to your key, and for the first start also
+`BACKFILL_ON_EMPTY_DB=true`. Otherwise an empty database only looks at the last 3 days, and
+there may be nothing to show until a company files its next transcript. With the backfill the
+first start fetches the latest results season (about 6 transcripts and 15 Gemini requests;
+see [the free tier](#the-gemini-free-tier)). Every other setting is documented in
+`.env.example`.
 
-**With make** (needs uv and Node 20+):
+### 2. Run
+
+**With Docker** (one command):
 
 ```bash
-make setup      # Python .venv (uv) + frontend node_modules
-make run        # builds the UI if it isn't built yet, then everything on http://127.0.0.1:8000
-make dev        # backend (no Gemini key: no quota spent) + Vite dev server on :5173
-make test       # pytest + vitest
+docker compose up --build
 ```
 
-**By hand:** requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (`brew install uv`).
-Scanned PDFs need Tesseract for OCR (`brew install tesseract`); text PDFs don't.
+Open **http://localhost:8000**. The first build takes a few minutes. The UI's status footer
+(and `GET /api/health`) shows the polls, the queue and the LLM budget. The first backfill
+takes about a minute (exchange requests are spaced 2 seconds apart, by design); the summaries
+follow at 1–5 minutes each. `docker compose down`
+(or Ctrl-C) stops it cleanly: unfinished work resumes on the next start. `./data` is mounted,
+so the database, PDFs and summaries survive restarts. The port is published on 127.0.0.1 only,
+because the API has no authentication.
+
+**Without Docker:**
 
 ```bash
-uv sync                      # creates .venv and installs everything (incl. dev tools)
-cp .env.example .env         # then fill in GEMINI_API_KEY
-uv run python -m concalliq --help
-
-# Everything in one process: pipeline + REST API + WebSocket on http://127.0.0.1:8000
-# (API docs at /docs). Ctrl-C (or SIGTERM) stops it cleanly; unfinished work resumes later.
-uv run python -m concalliq run
-
-# Follow new summaries from another terminal (any service can subscribe the same way):
-uv run python examples/ws_client.py                  # or --company INFY
-
-# The pipeline alone, without the web server:
-uv run python -m concalliq watch
-
-# Past transcripts, through the same worker path, then exit:
-uv run python -m concalliq backfill --company INFY --quarters 4    # last 4 results seasons
-uv run python -m concalliq backfill --all --days 120
-
-# Maintenance / debugging (temporary)
-uv run python -m concalliq extract some/transcript.pdf             # any PDF, read-only
-uv run python -m concalliq extract 14 [--again]                    # show (or redo) a filing's extraction
-uv run python -m concalliq summarize 14 130 --again                # redo summaries (new prompt / model)
-uv run python -m concalliq summarize 14 130 --reverify             # re-run the grounding check, no LLM
+make setup     # uv sync (Python .venv) + npm install (frontend)
+make run       # builds the UI if it isn't built yet, then everything on http://127.0.0.1:8000
 ```
 
-Without `GEMINI_API_KEY` everything except summarising still runs; filings wait as `EXTRACTED`
-("summary postponed") until a key is set.
+`make` only wraps these commands: `uv sync`, `cd frontend && npm ci && npm run build`, then
+`uv run python -m concalliq run`. `make help` lists the rest (`dev`, `test`, `coverage`,
+`lint`, `samples`).
 
-Clean transcripts are written to `data/text/<company>/FYxx-Qn.txt`, summaries to
-`data/summaries/<company>/FYxx-Qn.json` and `.md`.
-
-### The UI
-
-Needs Node 20+ (`brew install node`).
-
-**Production** (one process, the backend serves the built app):
+### 3. Subscribe to the WebSocket
 
 ```bash
-cd frontend && npm install && npm run build && cd ..   # -> frontend/dist
-uv run python -m concalliq run                          # open http://127.0.0.1:8000
+uv run python examples/ws_client.py                      # all companies
+uv run python examples/ws_client.py --company INFY       # NSE symbol, BSE code, ISIN or id
+docker compose exec concalliq python examples/ws_client.py   # from inside the container
 ```
 
-**Development** (hot reload; Vite proxies /api and /ws to the backend):
+Any WebSocket client works: connect to `ws://localhost:8000/ws/summaries` (optionally
+`?company=INFY`). Every message is one JSON envelope:
 
-```bash
-GEMINI_API_KEY= uv run python -m concalliq run          # terminal 1: backend on :8000
-cd frontend && npm install && npm run dev               # terminal 2: open http://localhost:5173
+```text
+{"type": "summary_ready", "id": "3f0c9a…", "ts": "2026-11-27T11:12:55.68Z",
+ "data": {"id": 130, "company_id": 3, "company": "Infosys Ltd", "quarter": "Q2 FY27",
+          "tldr": [{"text": "…", "based_on": ["g1"], "flags": []}], "key_metrics": [...], ...}}
 ```
-
-The empty `GEMINI_API_KEY=` means no Gemini quota is spent while you work on the UI: it shows
-the summaries already in `data/`; add `WATCHER_ENABLED=false` to skip polling the exchanges as
-well. Another backend address: `VITE_BACKEND_URL=http://host:port npm run dev`
-(see `frontend/.env.example`).
-
-What it shows: the companies (latest quarter, tone, a dot when a summary just arrived; for
-companies without one, why: e.g. Maruti and L&T publish the transcript only on their
-website), the selected summary (every item expands to the verbatim quotes it is built on; ⚠
-marks items the grounding check only partly backed, with the reason; the model that wrote it
-and a "fallback model, upgrade pending" badge; kept / flagged / dropped counts), a quarter
-switcher, "View Markdown" / "Download JSON", live activity and toasts from the WebSocket, and
-a status footer (last poll per exchange, today's LLM budget per model with its reset time,
-postponed summaries, recent filings with their status and reason).
-
-Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -e . pytest pytest-asyncio pytest-cov pytest-socket respx ruff`.
-
-## Tests
-
-```bash
-uv run pytest                          # unit tests (no network: real sockets are blocked)
-uv run pytest --cov --cov-report=term-missing
-uv run pytest -m live                  # opt-in smoke tests against the real NSE/BSE APIs
-uv run ruff check .
-cd frontend && npm test && npm run lint # UI: Vitest + Testing Library (jsdom), ESLint
-```
-
-Parser tests run against real NSE/BSE responses saved in `tests/fixtures/`. No test calls the
-real Gemini API: the LLM is faked (and the UI tests mock fetch and the WebSocket).
-
-## Layout
-
-```
-concalliq/
-  __main__.py      CLI (Typer): watch, backfill, extract, summarize, version
-  config.py        settings from env / .env (pydantic-settings)
-  logging.py       structlog setup (console or JSON lines)
-  models.py        shared pydantic models + filing status state machine
-  storage/         SQLite (async SQLAlchemy) tables + Repository (the only SQL access)
-  timeutils.py     IST calendar helpers (dates, fiscal quarter/year, results seasons)
-  textnorm.py      unicode clean-up shared by extract and the grounding check
-  dedup.py         "is this the same transcript / call?" rules
-  net/             polite HTTP (rate limit, retries, circuit breaker) + validated PDF download
-  watchlist.py     loads config/watchlist.yaml
-  ingest/          NSE/BSE clients + parsers, classifier, discover + download (stage 1)
-  extract/         PDF text, cleaning, speaker turns, metadata, OCR, cover-letter links (stage 2)
-  summarize/       chunker, prompts, Gemini client + fallback chain, verify, Markdown (stage 3)
-  pipeline/        watcher, worker pool, event bus, service (runs the stages unattended)
-  serve/           FastAPI app: REST API, WebSocket feed, built frontend; runs the pipeline
-frontend/               React + Vite + TypeScript UI (src/components, src/hooks/useLiveFeed.ts)
-examples/ws_client.py   prints each new summary from the WebSocket feed
-config/watchlist.yaml   companies to watch (codes verified against live APIs)
-data/                   runtime state: raw PDFs, text, summaries, LLM cache, SQLite db (gitignored)
-samples/                sample outputs (committed)
-tests/
-```
-
-## API and WebSocket
-
-`python -m concalliq run` serves at `http://API_HOST:API_PORT` (default 127.0.0.1:8000);
-interactive docs at `/docs`. Every error is `{"error": {"code", "message", "details"}}`.
-Company parameters accept an NSE symbol, BSE scrip code, ISIN or company id.
-
-| Endpoint | What |
-|---|---|
-| `GET /api/health` | status, last poll per exchange, queue, filings by status, postponed summaries, pending upgrades, per-model LLM budget (limit / used / failed / remaining, reset time in IST) |
-| `GET /api/companies` | the watchlist with latest summarised quarter, last call date, tone, summary count |
-| `GET /api/companies/{id}/summaries` | a company's summaries, newest first |
-| `GET /api/summaries/{id}` | one summary: every item with its quotes and ⚠ `flags`, `meta.models_used`, `meta.verification` (kept / dropped / flagged), `upgrade_pending` |
-| `GET /api/summaries/{id}/markdown` | the same as Markdown (`text/markdown`) |
-| `GET /api/filings?status=&company=` | every announcement with status, `status_reason`, `canonical_id`, source exchange and URL, `postponed` |
-| `POST /api/backfill` | `{"company": "INFY", "quarters": 4}` or `{"company": ..., "days": 120}` → 202 + job; `GET /api/backfill/{job_id}` |
-
-**WebSocket** `ws://host:port/ws/summaries` (optional `?company=INFY`). Every message is
-`{"type", "id", "ts", "data"}`:
 
 | `type` | `data` |
 |---|---|
-| `hello` | first message: `server_time` and `recent` (the latest summaries, like `GET /api/summaries/{id}`) |
-| `summary_ready` | a new summary, in full |
-| `summary_updated` | a replaced summary (redone with the primary model, or a late copy added to its sources), in full, plus `update_reason` |
+| `hello` | first message: server time and the latest summaries |
+| `summary_ready` | a new summary, in full (the same JSON as `GET /api/summaries/{id}`) |
+| `summary_updated` | a summary replaced (redone with a better model, or a late copy added to its sources), in full, plus `update_reason` |
+| `filing_detected` | a new transcript or audio-only announcement |
 | `filing_status_changed` | `filing_id`, `company`, `old_status`, `new_status`, `reason` |
-| `ping` | sent when the connection has been quiet for `WS_PING_SECONDS` (25) |
+| `ping` | after 25 s without other messages |
 | `error` | e.g. an unknown `?company=`; the server then closes with code 4404 |
 
-Each client has its own bounded queue: a slow or dead client loses its oldest messages and
-never slows the pipeline or other clients. In development the API allows the Vite dev server
-(`CORS_ORIGINS`); once built, the frontend in `frontend/dist` is served at `/` (SPA fallback).
-`WATCHER_ENABLED=false` serves the API without polling the exchanges.
+Each client has its own bounded queue: a slow client loses its oldest messages and never slows
+the pipeline or the other clients.
 
-## How the pipeline runs (`watch`)
+### Other commands
 
-- **Watcher.** Every `POLL_INTERVAL_SECONDS` (default 120, ±10% jitter) it asks NSE and BSE for
-  each company's announcements over the last `WATCH_LOOKBACK_DAYS` (3) IST days, so nothing is
-  missed between polls or after downtime; re-seen announcements are ignored (idempotent). One
-  exchange failing never stops the other. Each cycle logs a `poll_cycle` heartbeat
-  (seen / new / errors).
-- **Worker pool** (`WORKER_CONCURRENCY`, default 2). A job is a company: its due filings go
-  through download → extract → summarise, oldest first (so the earliest copy becomes canonical
-  and the other exchange's copy a `DUPLICATE`, never downloaded). Different companies run in
-  parallel.
-- **Resumable.** The status is the checkpoint (the last step that succeeded), so on restart
-  every unfinished filing continues where it stopped; an `EXTRACTED` one is only summarised.
-- **Retries.** A failed step counts an attempt and waits `RETRY_BACKOFF_BASE_SECONDS` ·
-  2^(attempts−1) (capped) before the next try; after `MAX_ATTEMPTS` the filing is `FAILED` with
-  `last_error`. If no LLM model answers at all, summarising pauses for
-  `LLM_OUTAGE_PAUSE_SECONDS`, while downloads and extraction carry on.
-- **Audio first, transcript later.** An `AUDIO_ONLY` announcement stays stored; when the call's
-  transcript is filed and extracted, the recording is linked to it (`SUPERSEDED`, pointing at the
-  transcript) and listed among the summary's sources.
-- **Upgrades.** A summary written (partly) by a fallback model, or while another model was the
-  primary, is queued in `summary_upgrades`. When the primary is expected back (its quota's
-  `retryDelay`), the worker redoes it with the primary only and replaces it.
-- **Events** (`pipeline/events.py`, for the WebSocket in Phase 5): `filing_detected`,
-  `filing_status_changed`, `summary_ready` (once per filing), `summary_updated` (upgrade, or
-  a late copy added to its sources) and `pipeline_error`. Every subscriber has its own bounded
-  queue; a slow one loses its oldest events instead of slowing anyone down.
-- **Shutdown** on Ctrl-C / SIGTERM: no new polls or jobs; steps in progress get
-  `SHUTDOWN_TIMEOUT_SECONDS` to finish, otherwise they are cancelled and simply rerun next time.
-- **Backfill** (`backfill --quarters N` / `--days N`) runs the same discovery and worker path
-  over a past window (split into 60-day requests), waits until everything is processed, and
-  prints the result. With `BACKFILL_ON_EMPTY_DB=true`, `watch` first backfills the latest
-  results season when the database is empty.
-
-## How ingest works
-
-1. For each company, fetch announcements from NSE and BSE for the date range.
-2. Classify each one (rules, explained in `ingest/classifier.py`) and store it. Re-polling is
-   idempotent: each `(exchange, announcement id)` is stored once.
-3. For each new transcript, oldest first:
-   - **other exchange's copy already stored?** Same company, both transcripts, different
-     exchange, announced within 2 days on the IST calendar → `DUPLICATE` (not even downloaded);
-   - otherwise download the PDF (rejecting HTML error pages), then
-   - **same bytes already stored?** Same SHA-256 → `DUPLICATE`;
-   - otherwise store it as `DOWNLOADED`.
-
-## How extract works
-
-1. Read the PDF text with positions (OCR if there's almost no text layer), clean layout noise,
-   split into speaker turns, read call date + fiscal quarter from the first pages.
-2. Not actually a transcript (e.g. a one-page cover letter pointing to the company website)?
-   → `SKIPPED` with the reason.
-3. Same company and quarter as a transcript we already have?
-   - other exchange → `DUPLICATE`;
-   - same exchange, different bytes (a corrected re-upload) → the newer one wins and the older
-     becomes `SUPERSEDED`;
-   - different quarter → both kept.
-4. Otherwise `EXTRACTED`, with the text saved to `data/text/`.
-
-The canonical filing keeps every other copy (duplicates, superseded uploads) as an alternate
-source (`Repository.get_sources`), so summaries can cite them all.
-
-## How summarize works
-
-1. **Chunk** the speaker turns (`SUMMARY_CHUNK_TOKENS`, default ~16k tokens, so a typical
-   transcript is one map call per session): never mid-turn, an analyst's question stays with
-   management's answer, the media call and the earnings call are never mixed.
-2. **Map** (Gemini, thinking "low"): per chunk, candidate items for every section, each with one
-   to three verbatim quotes and the speaker. The paraphrase may only restate its quotes (no
-   added facts, causes or terms); a metric's quotes must name it in the speaker's own words.
-   The prompt lists the metrics the company's sector usually reports (banks: NIM, CASA,
-   GNPA/NNPA ...; IT: constant-currency growth, TCV, attrition ...), to extract only if stated.
-3. **Reduce** (thinking "medium"): merge and de-duplicate, keep the sharpest 5-8 Q&A, write the
-   TL;DR only from the merged items (each line cites item ids), score the tone. Guidance and key
-   metrics count from either session (Infosys stated its old guidance only in the media call).
-4. **Verify in code** against the cleaned transcript:
-   - a quote that isn't in the transcript drops its item, and so does a fuzzy match whose
-     numbers differ;
-   - every number in an item's own words must be in that item's quotes, else it is dropped;
-   - a key term (NIM, CASA, margin, guidance, ... `GROUNDING_KEY_TERMS`) or a metric/segment
-     name that its quotes don't use flags the item;
-   - a TL;DR line must cite kept items.
-   Flagged items stay, with a ⚠ marker and the reason in the Markdown and `flags` in the JSON.
-   Counts and reasons go in `meta.verification`.
-5. **Render** Markdown from the verified JSON only, and save both, plus the unverified draft
-   (`FYxx-Qn.draft.json`) so `summarize --reverify` can re-run the check from scratch.
-
-LLM answers are cached on disk, so re-running costs no quota; token usage is logged per call.
-
-**When Gemini is overloaded or rate limited:**
-- **503 / 5xx / dropped connection:** retried with exponential backoff. If the model is still
-  overloaded, the same call moves to the next model in `GEMINI_FALLBACK_MODELS` (default
-  `gemini-3.6-flash,gemini-3.5-flash-lite`: a full Flash model first, a lite one last).
-  Not `gemini-3.7-flash`: on the free tier its requests count against `gemini-3.8-flash`'s quota.
-- **429 (rate limit):** backs off as long as Gemini's `retryDelay` asks, without switching model.
-- **429 with a retryDelay over ~90 s** (the free tier's 20 requests/day/model answers "retry in
-  ~18 h"): the model is out for the day, so the call moves on like a 503. The model is skipped
-  (no request) until its quota resets, and the summary is queued to be redone with the primary
-  then (see the pipeline section).
-- **Which model wrote a summary:** recorded per call (`meta.calls`) and overall
-  (`meta.models_used`), and named in the Markdown footer. A fallback model is called out there.
-  Fallback answers are cached under the fallback's own name, so once the primary model is back
-  it is asked again.
-- **If every model is down, or the quota is spent:** the filing stays `EXTRACTED`, no attempt is
-  counted, and `status_reason` says "summary postponed, will retry: ...". The run then stops,
-  and the next run picks the filing up again.
-
-### Summary schema
-
-The assignment's fields, unchanged: `company, scrip_code, nse_symbol, quarter, call_date, source,
-source_url, tldr, management_commentary, guidance, segment_performance{segment, notes},
-key_metrics{metric, value, context}, notable_qa{question, answer, asked_by}, risks`.
-
-Extensions:
-- `evidence` on every item: verbatim quote(s) + speaker (TL;DR lines cite items via `based_on`).
-- `period` and `unit` on key metrics.
-- `sources`: every exchange filing (and company-website PDF) of the transcript.
-- `tone`: label, score (-1..1) and rationale.
-- `meta`: model (configured) and `models_used` (actually answered), every call (`calls`: step,
-  model, cached, tokens), prompt version, chunk and LLM call counts, tokens, transcript SHA-256
-  and the verification stats (kept / dropped / flagged, with reasons).
-
-## Filing lifecycle
-
-```
-DISCOVERED ──▶ DOWNLOADED ──▶ EXTRACTED ──▶ SUMMARIZED
-     └────────────┴──────────────┴──▶ SKIPPED | AUDIO_ONLY | DUPLICATE | FAILED
-                  └──────────────┴───────────┴──▶ SUPERSEDED
-FAILED ──▶ DISCOVERED   (manual reset)
+```bash
+uv run python -m concalliq backfill --company INFY --quarters 4   # past calls, same worker path
+uv run python -m concalliq backfill --all --days 120
+uv run python -m concalliq watch                                  # the pipeline without the web server
+uv run python -m concalliq summarize --pending --plan             # what a run would cost; no API call
+uv run python -m concalliq summarize 14 130 --reverify            # re-run the grounding check; no API call
+uv run python -m concalliq extract some/transcript.pdf            # inspect any PDF's extraction
 ```
 
-- `SKIPPED`: not a transcript / irrelevant. `AUDIO_ONLY`: only a recording link so far.
-  `DUPLICATE`: same document as `canonical_id`. `SUPERSEDED`: an earlier announcement of the
-  same call replaced by `canonical_id`: an older upload on the same exchange, or an audio-only
-  announcement once the transcript is in (`AUDIO_ONLY ──▶ SUPERSEDED`).
-- The status is always the last stage that succeeded. A failure leaves it unchanged, increments
-  `attempts` and stores `last_error`, so the next poll retries just that stage. After
-  `MAX_ATTEMPTS` consecutive failures the filing becomes `FAILED`.
-- Timestamps are stored in UTC; anything date-based (call date, quarter, dedup window) is
-  computed in Asia/Kolkata time.
+`POST /api/backfill {"company": "INFY", "quarters": 4}` starts the same backfill from the API.
+
+## Sample output
+
+[`samples/`](samples/) holds the real output for the six companies that filed a transcript PDF
+for Q2 FY27: the PDF, the cleaned text, the JSON and the Markdown summary. All six were written
+by `gemini-3.6-flash` on 27 Nov 2026 (why not the primary model, `gemini-3.8-flash`: see
+[limitations](#limitations-and-known-issues)).
+
+| Company | PDF pages | Map chunks | LLM calls | Tokens | Kept / flagged / dropped |
+|---|---|---|---|---|---|
+| HDFC Bank | 17 | 1 | 2 | 33,653 | 29 / 7 / 7 |
+| ICICI Bank (media + analyst call) | 42 | 2 | 3 | 57,242 | 38 / 4 / 1 |
+| Infosys (media + analyst call) | 48 | 2 | 4 | 78,677 | 45 / 11 / 1 |
+| Tata Consultancy Services | 29 | 1 | 2 | 31,646 | 37 / 7 / 1 |
+| Sun Pharmaceutical Industries | 19 | 1 | 2 | 34,213 | 39 / 2 / 2 |
+| Bharti Airtel | 18 | 2 | 3 | 40,758 | 41 / 9 / 1 |
+
+*Kept* items passed the grounding check, *flagged* items (counted in kept) passed but are only
+partly backed by their quotes, *dropped* items failed it ([how](#preventing-hallucination)).
+Infosys took 4 calls because Gemini once answered the merge step with an empty summary, which
+is rejected and retried. Maruti Suzuki and Larsen & Toubro have no sample: their exchange
+filings are cover letters that point to an HTML page on the company website.
+
+## The Gemini free tier
+
+The project runs on Gemini's free tier, which allows **20 requests per day per model**.
+Failed requests count too, and the quota day ends at midnight US Pacific (13:30 IST). The
+pipeline treats that as a hard budget:
+
+- **Calls per transcript.** One map call per ~16k-token chunk (`SUMMARY_CHUNK_TOKENS`), plus one
+  reduce call: 2 calls for a typical one-session transcript, 3 when the PDF holds a media call
+  and an analyst call, 4 with a retry. The six samples took 16 calls in total.
+- **Daily budget.** Every request is counted per model in the database (`llm_usage`). Before a
+  summary starts, its calls are estimated and it runs on the first model of the chain whose
+  remaining budget, minus a reserve of 2 for retries, fits. If none fits, it waits as
+  `EXTRACTED`, "postponed: daily LLM budget exhausted, resumes after 13:30 IST on …", and picks up
+  after the reset. `summarize --pending --plan` shows this without calling the API.
+- **Fallback chain.** `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`, each
+  with its own quota. A call moves to the next model when one stays overloaded (503) after its
+  retries, or answers a 429 that asks to wait for hours (its daily quota is spent). A short 429
+  only backs off.
+- **Upgrades.** A summary a fallback model wrote is queued to be redone when the primary is
+  expected back. An upgrade may only use a model ranked above the weakest one that wrote it, so
+  a lite summary can go to 3.8- or 3.6-flash, and a 3.6-flash one only to 3.8-flash. With
+  `AUTO_UPGRADE_ON_STARTUP=true` (the default) every start also queues any summary another
+  model wrote; `false` keeps such summaries as they are. The samples are kept on 3.6-flash
+  that way, with their upgrade queue cleared.
+- **Outages.** If no model answers, summarising pauses (downloads and extraction carry on), and
+  one failed upgrade holds back the others: an outage costs one upgrade's retries, not one set
+  per company.
+
+**With your own key:** set `GEMINI_API_KEY`. On a paid tier raise `GEMINI_DAILY_LIMIT` (or set
+per-model limits in `GEMINI_DAILY_LIMITS`). `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` choose
+the chain. Validated answers are cached on disk (`data/cache/llm`), so re-running a summary
+with the same prompt costs nothing.
+
+## Design decisions and trade-offs
+
+### Getting data out of NSE and BSE
+
+Both exchanges serve their announcement lists as JSON to their own websites. These endpoints
+are undocumented and can change. Their quirks, as probed live in Nov 2026, are documented in
+`concalliq/ingest/nse.py` and `bse.py`:
+
+- **NSE** answered its API without cookies, while its homepage returned 403. So the client
+  doesn't warm up a session first. It only fetches the homepage for fresh cookies if the API
+  returns 401/403, then retries once. Mid-project NSE moved its API from `nseindia.com` to
+  `nseindia.in` (301 redirects). The client follows redirects, and the base URLs are settings,
+  so the next move is a config change.
+- **BSE** needs `Referer`/`Origin` headers. Its `HEADLINE` field sometimes carries the real
+  subject (HDFC Bank's transcript is filed as an "Analyst / Investor Meet - Outcome").
+- **All outbound HTTP** goes through one polite client (`net/http.py`):
+  - browser-like headers;
+  - a per-host rate limit (30 requests/minute per exchange, 10 for company websites);
+  - retries with exponential backoff and jitter on timeouts, 5xx and 429, honouring
+    `Retry-After`;
+  - a circuit breaker that stops calling a host for 5 minutes after 3 failures in a row.
+- **Polling** asks for each company's announcements, not the whole market's: 8 companies × 2
+  exchanges every ~2 minutes, about 8 requests a minute in total.
+
+### Finding the transcripts among the announcements
+
+A rule-based classifier (`ingest/classifier.py`) labels every announcement TRANSCRIPT,
+AUDIO_ONLY or NOT_RELEVANT, and stores the reason. Rules beat an LLM here: they are free,
+instant and explainable. The exchanges' own categories turned out unreliable: NSE files
+transcripts under both "Updates" and "Analysts/Institutional Investor Meet". So the rules read
+the subject, the description and BSE's "Earnings Call Transcript" subcategory. Every
+announcement is stored, irrelevant ones as `SKIPPED`, so re-polling is idempotent and the
+classification can be audited.
+
+### De-duplication across exchanges
+
+Most companies file the same transcript on both exchanges, sometimes a day apart, sometimes
+as a corrected re-upload. The rules, in `dedup.py`:
+
+1. Before download: same company, both transcripts, other exchange, within 2 days on the IST
+   calendar → `DUPLICATE`, not even downloaded.
+2. After download: identical SHA-256 → `DUPLICATE`.
+3. After extraction, once the quarter is known: another exchange's copy of the same quarter
+   → `DUPLICATE`. A newer upload on the same exchange supersedes the older one.
+
+A duplicate always points at one canonical filing, and the summary lists every copy as a
+source. If the canonical copy later fails, its best duplicate is promoted, so one bad download
+never loses the call.
+
+### Extraction
+
+- **Text.** PyMuPDF with line positions, so two-column pages are read column by column.
+- **Cleaning** removes layout noise only: repeated headers and footers, page numbers, broken
+  line wraps, ligatures and font artefacts. It never rewrites words, because the summary's
+  quotes are checked against exactly this text.
+- **Speaker turns.** Turns are split on the many label styles the PDFs use ("Name:", a name
+  alone on a line, "Name – designation", "Name's opening remarks"), checked against the
+  participants list and the moderator's introductions to tell management from analysts.
+- **Sessions.** Infosys and ICICI Bank file a media call and an analyst call in one PDF; each
+  turn is tagged with its session.
+- **Quarter and call date.** Read from the first pages; a stated quarter is checked against the
+  call date.
+- **OCR.** Tesseract runs only when a PDF has almost no text layer (under 200 characters a
+  page). It is a fallback, and none of the real transcripts needed it.
+- **Not a transcript.** A cover letter or a presentation is `SKIPPED` with the reason. A cover
+  letter's links are followed once if they look like a transcript PDF; HTML pages are not
+  crawled.
+
+### Why map-reduce, even with a large context window
+
+Gemini could read a whole transcript in one call, but I chose map-reduce for faithfulness:
+- **Map:** each chunk (whole speaker turns, a question kept with its answer, sessions never
+  mixed) is turned into candidate items, each with 1–3 verbatim quotes.
+- **Reduce:** the candidates are merged, the best Q&A picked, and a TL;DR written that may only
+  cite merged items by id.
+
+This keeps every item tied to quotes from a small, checkable span, which one call over 40
+pages did less reliably. At 16k-token chunks a typical transcript is still only 2–3 calls,
+which matters on a 20-request daily budget.
+
+### Preventing hallucination
+
+The model is never trusted to judge its own grounding. `summarize/verify.py` checks every item
+in code, against the same cleaned text:
+
+- **Dropped:**
+  - a quote that isn't in the transcript (not word for word, nor a 92%+ fuzzy match);
+  - a fuzzy match whose numbers differ from the passage it matched (99% similar text can hide
+    18.8% written as 21.8%);
+  - any number in an item's own words that isn't in that item's quotes (so "INR1,61,000" and
+    "₹1,61,000 crore" are compared by value, and "5G" isn't the number 5);
+  - a fact (key metric, guidance, management commentary) that only a questioner said: HDFC
+    Bank's "margins 3.32" came from an analyst's question, and management never stated it;
+  - a TL;DR line whose numbers aren't stated as fact by the items it cites.
+- **Flagged** (kept, marked ⚠ with the reason in the Markdown and the UI):
+  - a paraphrase that uses a key term (NIM, CASA, margin, guidance, TCV, …) its quotes don't
+    contain;
+  - a metric or segment name its quotes don't contain;
+  - a quote matched only approximately, or attributed to a different speaker.
+
+**The flag rate is high: 19–24% of kept items on four of the six samples.** Most flags are
+genuine: gemini-3.6-flash paraphrases with terms its quotes don't contain ("in constant
+currency", "headwinds", "Bharti Hexacom revenue" for a quote that doesn't say Hexacom). I show
+flags rather than hide or silently drop them, so a reader can see exactly what is only partly
+backed. A stricter prompt (v4, requiring a quote to name every entity or segment used in a
+metric's name) is written but not yet run on all companies: that needs another day of
+free-tier quota.
+
+### Real time means polling
+
+Neither exchange offers push notifications, webhooks or a stream, so "the moment it is filed"
+means polling. Every ~2 minutes (±10% jitter) the watcher asks for each company's last 3 days,
+so a missed poll or a restart never loses a filing. Re-seen announcements are ignored. A new
+transcript is downloaded and extracted within seconds of being seen. The summary follows in 1–5
+minutes on the free tier, longer when Gemini is overloaded. Polling more often would only add
+load on the exchanges' undocumented APIs for little gain.
+
+### State: SQLite, an in-process event bus, and the status as checkpoint
+
+- **One process.** One process and a SQLite file (WAL mode, async SQLAlchemy) are all a
+  watchlist of eight companies needs, and keep "one command" true.
+- **The checkpoint.** Each filing's status is the last step that succeeded. A failure counts
+  an attempt and retries with exponential backoff; after 3 it is `FAILED`. A restart simply
+  continues every unfinished filing.
+- **Events** go through an in-process bus with one bounded queue per subscriber.
+
+I would move to **Postgres** once there is more than one process: several workers, an API
+scaled out, or many companies. I would add **Redis Streams or Kafka** when other services need
+the events durably, with replay and consumer groups, instead of a live WebSocket. The
+Repository and the event bus are the only places that would change.
+
+## Summary schema
+
+The assignment's example uses plain strings for `tldr`, `management_commentary`, `guidance` and
+`risks`, and small objects for `segment_performance`, `key_metrics` and `notable_qa`. I kept
+every field name and changed the shapes where faithfulness needed it:
+
+| Change | Why |
+|---|---|
+| Every item is an object with `evidence` (verbatim quote + speaker) and `flags`, instead of a string | the claim can be checked, by code and by a reader; the UI expands each item to its quotes |
+| TL;DR lines are `{text, based_on: [item ids]}` | a TL;DR line may only restate items that survived the check |
+| Items get an `id` (`mc1`, `km2`, …) | so the TL;DR can cite them |
+| `key_metrics` gain `period` and `unit` | "11.2%" means little without "Sep-26, YoY"; the unit is rendered once, not twice |
+| `notable_qa` gains `session` | Infosys and ICICI hold a media call and an analyst call in one PDF |
+| `source` can be `company_website (linked from BSE filing)`; new `sources` list | a transcript is usually filed on both exchanges; all copies are listed |
+| New `tone` (label, score −1…1, rationale) | the management-tone bonus |
+| New `meta`: `model` (the model that wrote it), `primary_model` (the one configured), `models_used`, a per-call record (model, tokens, fallback reason), prompt version, chunks, calls, tokens, transcript hash, verification counts and reasons | provenance: what produced this summary, and what the check removed |
+
+`samples/*/summary.json` shows the full shape; `concalliq/models.py` (`ConcallSummary`)
+defines it.
+
+## Bonus items
+
+- **Caching:** downloaded PDFs are stored once (deduplicated by hash) and never re-fetched.
+  Validated LLM answers are cached on disk by prompt version, model and input, so re-running
+  costs no quota. `--reverify` re-checks summaries from saved drafts with no LLM call.
+- **Tone scoring:** label, score and rationale per call, shown in the UI and the Markdown.
+- **Audio-only filings:** an announcement with only a recording link is stored as
+  `AUDIO_ONLY`. When the transcript arrives, the recording is linked to it and listed as a
+  source.
+- **Backfill:** `backfill --company X --quarters N` (or `--days N`) from the CLI, `POST
+  /api/backfill` from the API, and `BACKFILL_ON_EMPTY_DB` on first start. Backfills run through
+  the same worker path, so de-duplication and budgets apply.
+
+## REST API
+
+Interactive docs at `/docs`. Every error is `{"error": {"code", "message", "details"}}`;
+company parameters accept an NSE symbol, a BSE scrip code, an ISIN or an id.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/health` | last poll per exchange, queue, filings by status, postponed summaries, per-model LLM budget with reset time |
+| `GET /api/companies` | the watchlist with each company's latest quarter, tone and (if no summary) why |
+| `GET /api/companies/{id}/summaries` | a company's summaries, newest first |
+| `GET /api/summaries/{id}` / `…/markdown` | one summary as JSON (with quotes and flags) or Markdown |
+| `GET /api/filings?status=&company=` | every announcement with its status, reason and source URLs |
+| `POST /api/backfill`, `GET /api/backfill/{job_id}` | start a backfill job (202) and follow it |
+
+## Testing
+
+```bash
+make test          # 656 pytest + 37 Vitest tests
+make coverage      # with coverage: Python 97%, frontend 93% of lines
+make lint          # ruff + ESLint
+uv run pytest -m live   # opt-in: real NSE/BSE requests, and one real Gemini summary (~2 requests)
+```
+
+- **No network in unit tests:** `pytest-socket` blocks real sockets, so an accidental network
+  call fails the test.
+- **Exchanges:** mocked with `respx`, replaying **real** saved responses in `tests/fixtures/`.
+- **Extraction:** tested on trimmed real transcripts plus synthetic PDFs (two columns, headers,
+  scanned pages).
+- **The LLM:** a fake client, and a stand-in for the Gemini SDK to test retries, 503/429
+  fallback, the daily budget and upgrades.
+- **The pipeline:** tested end to end with a controllable clock.
+- **The API and WebSocket:** tested with Starlette's TestClient on a temporary database.
+- **The UI:** tested with Vitest and Testing Library, with fetch and the WebSocket mocked.
+- **Skipped test:** the OCR test runs only when Tesseract is installed.
+
+## Limitations and known issues
+
+From what actually went wrong while building and running it:
+
+- **Undocumented exchange APIs.** Endpoints, parameters and domains can change without notice:
+  NSE's moved from `.com` to `.in` mid-project. BSE occasionally answered HTTP 400 during
+  polling (twice on 27 Nov, for different companies); the next poll recovered.
+- **IP blocking.** Both sites are hostile to scrapers (NSE's homepage returned 403). Polite rate
+  limits help, but a blocked IP would stop ingestion until the circuit breaker's retries succeed.
+- **No XBRL.** Neither API exposed an XBRL link for these filings, so metadata comes from the
+  announcement and the PDF text, not from XBRL.
+- **Cover-letter-only filings.** Maruti Suzuki and L&T file a letter pointing to an HTML page
+  on their website. The pipeline records "transcript only on company website" and does not
+  crawl websites.
+- **Gemini overload and the free tier.** On 27 Nov `gemini-3.8-flash` answered every request
+  with 503 or 504 (18 failed requests). The samples are therefore on `gemini-3.6-flash`, the
+  next full Flash model, and never on the lite model. 20 requests/day per model limits a day's
+  output to roughly 6–9 transcripts per model.
+- **Flag rate** of 19–24% on four companies (see [above](#preventing-hallucination)); prompt v4
+  is written but not yet run on all of them.
+- **Heuristic extraction.** Speaker labels vary between companies. Two layouts mis-attributed
+  turns until fixed (a heading run into its paragraph; a one-word analyst name), and an unseen
+  layout could do it again. Multi-call PDFs rely on title lines to split sessions. OCR quality
+  is untested on real scanned transcripts (none of these needed it).
+- **Fuzzy matching.** A slightly misquoted quote (an added "%" or "So,") is flagged, not
+  dropped. A quote broken across a page boundary can fail to match and be dropped. The
+  speaker and "only said by a questioner" checks only apply to quotes found word for word.
+- **Latency.** About 2 minutes to detect a filing, plus minutes to summarise; not sub-second.
+- **Operations:**
+  - one process and one SQLite file, so it can't scale out as is;
+  - backfill jobs started from the API are tracked in memory (the filings they find are not);
+  - no authentication (it binds 127.0.0.1 locally, and Docker publishes only on loopback);
+  - the Docker image is about 1 GB, a quarter of which is PyMuPDF's dependencies.
+
+## What I'd do with more time
+
+- Run prompt v4 on all companies with `gemini-3.8-flash`, and build a small hand-checked set of
+  summaries to measure what is missed, not just what is unbacked.
+- Add a second LLM provider to the fallback chain, so one vendor's outage doesn't stop
+  summaries.
+- Per-company website adapters for transcripts published only as HTML (Maruti, L&T), and XBRL
+  parsing if the exchanges expose it.
+- A larger corpus of real transcripts as regression tests for extraction (speaker labels,
+  multi-call PDFs, scanned pages).
+- Postgres, a durable event stream with replay (the envelope ids are there; the server doesn't
+  replay yet), persistent backfill jobs, API keys for the API and WebSocket, and metrics and
+  alerts for failed polls and the LLM budget.
+- A smaller Docker image.
+
+## AI usage
+
+Built with AI assistance (Claude Code), as the assignment encourages. I directed and reviewed
+every phase: scope, design decisions, corrections after reading real outputs, and the final
+review.
+
+## Project layout
+
+```
+concalliq/
+  ingest/       stage 1: NSE/BSE clients, classifier, discovery and download
+  extract/      stage 2: PDF text, cleaning, OCR, speaker turns, metadata, cover-letter links
+  summarize/    stage 3: chunker, prompts, Gemini client + budget, grounding check, Markdown
+  serve/        stage 4: FastAPI REST API, WebSocket feed, static UI; runs the pipeline
+  pipeline/     watcher, worker pool, event bus (the orchestrator, not a stage)
+  storage/      SQLite tables + Repository (the only SQL access)
+  net/          polite HTTP client and validated PDF download
+  models.py     the shared pydantic models (the stages' only contract)
+  dedup.py, timeutils.py, textnorm.py, config.py, watchlist.py, logging.py, __main__.py (CLI)
+frontend/       React + Vite + TypeScript UI
+config/         watchlist.yaml (the eight companies)
+examples/       ws_client.py, a WebSocket subscriber
+samples/        sample outputs (see above); regenerate with `make samples`
+scripts/        make_samples.py
+tests/          pytest suite (fixtures are real exchange responses and trimmed transcripts)
+```

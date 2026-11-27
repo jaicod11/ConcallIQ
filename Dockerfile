@@ -32,6 +32,8 @@ RUN --mount=from=ghcr.io/astral-sh/uv:0.11.19,source=/uv,target=/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 COPY config ./config
+# The WebSocket example client: `docker compose exec concalliq python examples/ws_client.py`.
+COPY examples ./examples
 COPY --from=frontend /frontend/dist ./frontend/dist
 # Not root: the service only needs to write to /app/data (mounted from ./data by compose).
 RUN useradd --create-home --uid 1000 concalliq \

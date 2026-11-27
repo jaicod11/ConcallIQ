@@ -27,6 +27,7 @@ data/*
 # Frontend (later phase)
 node_modules/
 frontend/dist/
+frontend/coverage/
 
 # OS / editor
 .DS_Store

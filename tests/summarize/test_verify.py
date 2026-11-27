@@ -238,6 +238,7 @@ def test_stats_count_everything() -> None:
 # ---------------------------------------------------------------------- paraphrase vs quotes
 # Real sentences from the HDFC Bank Q2 FY27 call, and paraphrases a model actually wrote.
 
+KUNAL_MARGINS = "So, firstly, with respect to margins, again, margins are down to 3.32."
 KUNAL_Q = (
     "So, what is ideally leading to this? And the related question is on interest expense "
     "side, particularly this time, there is a sequential uptick in the absolute term."
@@ -263,7 +264,12 @@ GNPA = (
 )
 
 HDFC_TURNS = [
-    Turn(speaker="Kunal Shah", role=SpeakerRole.ANALYST, organization="Citi", text=KUNAL_Q),
+    Turn(
+        speaker="Kunal Shah",
+        role=SpeakerRole.ANALYST,
+        organization="Citi",
+        text=f"{KUNAL_MARGINS} {KUNAL_Q}",
+    ),
     Turn(speaker="Srinivasan Vaidyanathan", role=SpeakerRole.MANAGEMENT, text=SRINI_A),
     Turn(speaker="Parag Thakkar", role=SpeakerRole.ANALYST, organization="Fort", text=PARAG_Q),
     Turn(speaker="Sashidhar Jagdishan", role=SpeakerRole.MANAGEMENT, text=SASHI_A),
@@ -442,3 +448,44 @@ def test_segment_name_must_come_from_its_evidence() -> None:
 )
 def test_key_terms_match_whole_words_and_plurals(text: str, used: bool) -> None:
     assert _Term.parse("margin").used_in(text) is used
+
+
+def test_a_figure_only_an_analyst_stated_is_not_a_fact() -> None:
+    """HDFC Bank, 27 Nov 2026: "margins 3.32" came only from analyst Kunal Shah's question;
+    management never stated NIM. Not a key metric, not a TL;DR fact; his question stays."""
+    margins = hdfc_metric("margins", "3.32", KUNAL_MARGINS, speaker="Kunal Shah")
+    gnpa = hdfc_metric("GNPA", "1.11%", GNPA).model_copy(update={"id": "km2"})
+    question = qa(
+        "What led to the NIM decline to 3.32%?",
+        "Management explained the deposit mix.",
+        (KUNAL_MARGINS, "Kunal Shah"),
+        (SRINI_A, "Srinivasan Vaidyanathan"),
+    )
+    nim_line = "Net interest margins were 3.32% in Q2 FY27."
+    tldr = [
+        TldrLine(text=nim_line, based_on=["km1", "qa1"]),
+        TldrLine(text="GNPA was 1.11%.", based_on=["km2"]),
+    ]
+
+    summary, stats = run_hdfc(key_metrics=[margins, gnpa], notable_qa=[question], tldr=tldr)
+
+    assert [m.metric for m in summary.key_metrics] == ["GNPA"]
+    assert [q.id for q in summary.notable_qa] == ["qa1"]  # as a question it may stay
+    assert [line.text for line in summary.tldr] == ["GNPA was 1.11%."]
+    reasons = {issue.item: issue.reason for issue in stats.dropped_items}
+    assert reasons["margins"] == "only said by a questioner (Kunal Shah), not by the company"
+    assert reasons[nim_line] == "TL;DR number(s) 3.32 not in the items it cites"
+
+
+def test_a_fact_backed_by_management_too_is_kept() -> None:
+    """The analyst's question and management's answer together: the answer backs it."""
+    point = SummaryPoint(
+        id="mc1",
+        text="Time deposits made up almost 1.3 trillion of the 1.57 trillion deposit growth.",
+        evidence=[
+            Evidence(quote=KUNAL_Q, speaker="Kunal Shah"),
+            Evidence(quote=SRINI_A, speaker="Srinivasan Vaidyanathan"),
+        ],
+    )
+    summary, stats = run_hdfc(management_commentary=[point])
+    assert len(summary.management_commentary) == 1 and stats.dropped == 0

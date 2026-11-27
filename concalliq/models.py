@@ -503,7 +503,12 @@ class LLMCallRecord(BaseModel):
 
 
 class SummaryMeta(BaseModel):
-    model: str  # the configured primary model
+    # The model that wrote the summary: the one that answered its last step (the reduce).
+    # Every model that answered is in `models_used` (a fallback can mix models in one summary).
+    model: str
+    # The configured primary model (GEMINI_MODEL) when it was written. A summary that any other
+    # model wrote (part of) is a fallback summary.
+    primary_model: str
     prompt_version: str
     chunk_count: int
     llm_calls: int  # calls actually sent to the API (cache hits not counted)
@@ -514,9 +519,23 @@ class SummaryMeta(BaseModel):
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     thinking_levels: dict[str, str] = Field(default_factory=dict)  # per step: map / reduce
     duration_seconds: float = 0.0  # wall-clock time to build the summary (LLM calls dominate)
-    # Models that actually answered. Differs from [model] when a fallback had to be used.
+    # Every model that answered, in order of first use.
     models_used: list[str] = Field(default_factory=list)
     calls: list[LLMCallRecord] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_older_meta(cls, data: Any) -> Any:
+        """Summaries written before 27 Nov 2026 have no `primary_model`: their `model` held the
+        configured primary, not the model that wrote them. Read them the current way: the
+        writer is the model of their last call (else the last one in models_used)."""
+        if not isinstance(data, dict) or "primary_model" in data:
+            return data
+        calls = data.get("calls") or []
+        last = calls[-1] if calls else None
+        writer = last.get("model") if isinstance(last, dict) else getattr(last, "model", None)
+        writer = writer or (data.get("models_used") or [None])[-1] or data.get("model")
+        return {**data, "primary_model": data.get("model"), "model": writer}
 
 
 class SummaryUpgrade(BaseModel):

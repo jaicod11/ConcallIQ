@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     shutdown_timeout_seconds: float = Field(default=30.0, gt=0)
     # With an empty database, `watch` first backfills the latest results season.
     backfill_on_empty_db: bool = False
+    # At startup, queue an upgrade for every summary (partly) written by another model than
+    # GEMINI_MODEL. false: only upgrades queued when a summary is written are run, so summaries
+    # kept on a fallback model on purpose (with their queue cleared) stay as they are.
+    auto_upgrade_on_startup: bool = True
     # An audio-only announcement up to this many days before a transcript can be its call's.
     audio_link_window_days: int = Field(default=10, ge=1)
     # Events buffered per subscriber (WebSocket client); beyond that the oldest are dropped.

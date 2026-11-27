@@ -22,9 +22,14 @@ For every item in every section:
   4. a key metric's (or segment's) name must be backed by its quotes (every content word, or a
      synonym from the key terms), else flagged: "September'26 annual growth is about 11.2%"
      does not say *what* grew.
+  5. a fact (key metric, guidance, management commentary) needs a quote from someone other
+     than a questioner: if every quote is in an analyst's / journalist's turn (the speaker
+     parsing's role), it is dropped. HDFC Bank's "margins 3.32" came only from analyst Kunal
+     Shah's question; management never stated it. As a question it may stay in notable_qa.
 Flags are written onto the kept item (`flags`) and shown with a marker in the Markdown.
 TL;DR lines: each must cite (`based_on`) at least one kept item, and its numbers must appear in
-those items. Otherwise it is dropped; citing some dropped items too -> flagged.
+what those items state as fact: their own words and the quotes not spoken by a questioner (for
+a Q&A item, only the answer). Otherwise it is dropped; citing some dropped items too -> flagged.
 """
 
 import re
@@ -40,6 +45,7 @@ from concalliq.models import (
     KeyMetric,
     NotableQA,
     SegmentNote,
+    SpeakerRole,
     SummaryPoint,
     Turn,
     VerificationIssue,
@@ -51,6 +57,9 @@ from concalliq.textnorm import normalise_for_matching
 Item = SummaryPoint | SegmentNote | KeyMetric | NotableQA
 
 MIN_QUOTE_WORDS = 3
+# Sections that state facts for the company: they need a quote from someone other than a
+# questioner (rule 5). Risks may come from an analyst; a Q&A item is a question by design.
+FACT_SECTIONS = frozenset({"key_metrics", "guidance", "management_commentary"})
 # A number: digits with optional thousands separators (Indian "1,23,456" too) and decimals.
 # Not preceded by a letter, so "FY27", "Q2" and "H1" are labels, not numbers. A dot before it is
 # fine unless it follows a digit (a decimal's tail): Bharti Airtel writes "Rs.60,900 Crores".
@@ -83,7 +92,8 @@ class _Source:
 
     text: str
     numbers: set[Decimal]
-    turns: list[tuple[str, str]] = field(default_factory=list)  # (speaker, normalised text)
+    # (speaker, role, normalised text) of every turn
+    turns: list[tuple[str, SpeakerRole, str]] = field(default_factory=list)
     terms: list["_Term"] = field(default_factory=list)
 
 
@@ -123,7 +133,7 @@ def verify_summary(
     source = _Source(
         text=normalise_for_matching(transcript_text),
         numbers=numbers_in(transcript_text),
-        turns=[(t.speaker, normalise_for_matching(t.text)) for t in turns],
+        turns=[(t.speaker, t.role, normalise_for_matching(t.text)) for t in turns],
         terms=[_Term.parse(spec) for spec in key_terms if spec.strip()],
     )
     stats = VerificationStats()
@@ -135,6 +145,8 @@ def verify_summary(
         for item in getattr(summary, section):
             label = _label(item)
             problem, flags = _check_item(item, source, min_score)
+            if problem is None and section in FACT_SECTIONS:
+                problem = _only_questioners(item, source)
             if problem:
                 stats.dropped_items.append(
                     VerificationIssue(section=section, item=label, reason=problem)
@@ -146,12 +158,12 @@ def verify_summary(
                 )
             kept_items.append(item.model_copy(update={"flags": flags}))
             if item.id:
-                kept_by_id[item.id] = _all_text(item)
+                kept_by_id[item.id] = _fact_text(item, source)
         verified[section] = kept_items
 
     kept_tldr = []
     for line in summary.tldr:
-        cited = [kept_by_id[i] for i in line.based_on if i in kept_by_id]
+        cited = [kept_by_id[i] for i in line.based_on if kept_by_id.get(i)]
         if not cited:
             reason = "TL;DR line not traced to any kept item"
             stats.dropped_items.append(
@@ -280,10 +292,44 @@ def _check_quote(
 
 
 def _speaker_of(quote: str, source: _Source) -> str | None:
-    for speaker, text in source.turns:
-        if quote in text:
-            return speaker
+    turn = _turn_of(quote, source)
+    return turn[0] if turn else None
+
+
+def _turn_of(quote: str, source: _Source) -> tuple[str, SpeakerRole, str] | None:
+    """The turn a quote was said in: the first whose text contains it word for word."""
+    parts = [p for p in _ELLIPSIS.split(normalise_for_matching(quote).strip(" \"'")) if p]
+    if not parts:
+        return None
+    for turn in source.turns:
+        if parts[0] in turn[2]:
+            return turn
     return None
+
+
+def _by_questioner(quote: str, source: _Source) -> bool:
+    """Said in an analyst's / journalist's turn. A quote that can't be placed in one turn
+    (fuzzy match) doesn't count as a questioner's: only what can be shown is dropped."""
+    turn = _turn_of(quote, source)
+    return turn is not None and turn[1] is SpeakerRole.ANALYST
+
+
+def _only_questioners(item: Item, source: _Source) -> str | None:
+    """Reason to drop a fact that only questioners said, or None."""
+    if not item.evidence or not all(_by_questioner(e.quote, source) for e in item.evidence):
+        return None
+    names = sorted({turn[0] for e in item.evidence if (turn := _turn_of(e.quote, source))})
+    return f"only said by a questioner ({', '.join(names)}), not by the company"
+
+
+def _fact_text(item: Item, source: _Source) -> str:
+    """What a TL;DR line may take from a kept item as fact: its own words (for a Q&A item,
+    only the answer) and the quotes not spoken by a questioner. "" if only questioners spoke."""
+    said = [e.quote for e in item.evidence if not _by_questioner(e.quote, source)]
+    if not said:
+        return ""
+    own = item.answer if isinstance(item, NotableQA) else _claim_text(item)
+    return " ".join([own, getattr(item, "metric", ""), getattr(item, "period", ""), *said])
 
 
 def _same_person(claimed: str, actual: str) -> bool:
@@ -326,13 +372,6 @@ def _claim_text(item: Item) -> str:
     if isinstance(item, SegmentNote):
         return f"{item.segment} {item.notes}"
     return item.text
-
-
-def _all_text(item: Item) -> str:
-    return " ".join(
-        [_claim_text(item), getattr(item, "metric", ""), getattr(item, "period", "")]
-        + [e.quote for e in item.evidence]
-    )
 
 
 def _label(item: Item) -> str:

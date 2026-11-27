@@ -606,7 +606,8 @@
     "rationale": "ICICI Bank reported strong quarterly financial performance with 20.1% growth in profit after tax, robust loan and deposit expansion, and stable asset quality with a net NPA ratio of 0.30%."
   },
   "meta": {
-    "model": "gemini-3.8-flash",
+    "model": "gemini-3.6-flash",
+    "primary_model": "gemini-3.8-flash",
     "prompt_version": "v3",
     "chunk_count": 2,
     "llm_calls": 3,

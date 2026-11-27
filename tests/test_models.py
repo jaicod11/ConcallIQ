@@ -11,6 +11,7 @@ from concalliq.models import (
     Document,
     FilingStatus,
     InvalidTransitionError,
+    SummaryMeta,
     check_transition,
     initial_status,
     isin_check_digit_ok,
@@ -137,3 +138,26 @@ def test_initial_status_per_classification(
     classification: Classification, status: FilingStatus
 ) -> None:
     assert initial_status(classification) is status
+
+
+def test_older_summary_meta_is_read_with_the_model_that_wrote_it() -> None:
+    """Before 27 Nov 2026 `model` held the configured primary, even for a fallback's summary."""
+    stored = {
+        "model": "gemini-3.8-flash",
+        "prompt_version": "v3",
+        "chunk_count": 1,
+        "llm_calls": 2,
+        "transcript_sha256": "0" * 64,
+        "models_used": ["gemini-3.6-flash"],
+        "calls": [
+            {"step": "map", "model": "gemini-3.6-flash"},
+            {"step": "reduce", "model": "gemini-3.6-flash"},
+        ],
+    }
+
+    meta = SummaryMeta.model_validate(stored)
+
+    assert (meta.model, meta.primary_model) == ("gemini-3.6-flash", "gemini-3.8-flash")
+    assert SummaryMeta.model_validate(meta.model_dump(mode="json")) == meta  # read back as is
+    by_primary = SummaryMeta.model_validate({**stored, "models_used": [], "calls": []})
+    assert (by_primary.model, by_primary.primary_model) == ("gemini-3.8-flash", "gemini-3.8-flash")

@@ -79,10 +79,24 @@ describe("SummaryView", () => {
     expect(screen.getByRole("region", { name: "Key metrics" })).toBeInTheDocument();
   });
 
+  it("a fallback model's summary with no upgrade queued: its model, no 'upgrade pending'", () => {
+    // The six samples of 27 Nov: written by gemini-3.6-flash, their upgrade queue cleared.
+    show({
+      ...summary,
+      meta: { ...summary.meta, model: "gemini-3.6-flash", models_used: ["gemini-3.6-flash"] },
+      fallback: true,
+      upgrade_pending: false,
+      upgrade: null,
+    });
+    expect(screen.getByText("Model: gemini-3.6-flash")).toBeInTheDocument();
+    expect(screen.getByText("fallback model")).toBeInTheDocument();
+    expect(screen.queryByText(/upgrade pending/)).not.toBeInTheDocument();
+  });
+
   it("no fallback badge for a summary by the primary model", () => {
     show({
       ...summary,
-      meta: { ...summary.meta, models_used: ["gemini-3.8-flash"] },
+      meta: { ...summary.meta, model: "gemini-3.8-flash", models_used: ["gemini-3.8-flash"] },
       fallback: false,
       upgrade_pending: false,
       upgrade: null,
@@ -103,10 +117,15 @@ describe("SummaryView", () => {
   });
 
   it("shows the badge for a summary made while another model was configured", () => {
-    // The six lite summaries of 26 Nov: lite was GEMINI_MODEL then, so meta.model is lite too.
+    // The six lite summaries of 26 Nov: lite was GEMINI_MODEL then, so primary_model is lite too.
     show({
       ...summary,
-      meta: { ...summary.meta, model: "gemini-3.5-flash-lite", models_used: ["gemini-3.5-flash-lite"] },
+      meta: {
+        ...summary.meta,
+        model: "gemini-3.5-flash-lite",
+        primary_model: "gemini-3.5-flash-lite",
+        models_used: ["gemini-3.5-flash-lite"],
+      },
       fallback: true,
     });
     expect(

@@ -195,7 +195,7 @@ def extract(
         False, "--again", help="Re-extract an EXTRACTED/SUMMARIZED filing (after a fix)."
     ),
 ) -> None:
-    """(Temporary) Extract a filing (updates the DB) or a PDF file (read-only) and print it."""
+    """Maintenance: extract a filing (updates the DB) or a PDF file (read-only) and print it."""
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
     if target is None and not pending:
@@ -317,7 +317,7 @@ def summarize(
         help="Show what would run today (calls, model, budget left) without calling the API.",
     ),
 ) -> None:
-    """(Temporary) Summarise a transcript with Gemini (map-reduce + grounding check)."""
+    """Maintenance: summarise, re-verify (no LLM) or plan summaries of transcripts."""
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
     if not filing_ids and not pending:
@@ -344,10 +344,11 @@ async def _plan_summaries(settings: Settings, filing_ids: list[int]) -> None:
             )
         new = [f for f in filings if f.status is FilingStatus.EXTRACTED]
         redo = [f for f in filings if f.status is FilingStatus.SUMMARIZED]
-        if not filing_ids:  # what `watch` would also upgrade (written by another model)
-            now = utcnow()
-            redo_ids = await repo.list_summaries_not_written_by(settings.gemini_model)
-            redo_ids += [u.filing_id for u in await repo.list_due_summary_upgrades(now)]
+        if not filing_ids:  # the upgrades `watch` would run: queued ones, plus at startup
+            now = utcnow()  # (AUTO_UPGRADE_ON_STARTUP) any summary another model wrote
+            redo_ids = [u.filing_id for u in await repo.list_due_summary_upgrades(now)]
+            if settings.auto_upgrade_on_startup:
+                redo_ids += await repo.list_summaries_not_written_by(settings.gemini_model)
             ordered = upgrade_order(redo_ids, await repo.list_summary_upgrades(), now)
             redo = [f for f in [await repo.get_filing(i) for i in ordered] if f]
         _print_budget(await service.budget_status())
@@ -455,7 +456,9 @@ def _print_summary(summary: ConcallSummary) -> None:
     )
     used = meta.models_used or [meta.model]
     fallback = (
-        " (FALLBACK: primary " + meta.model + " was unavailable)" if used != [meta.model] else ""
+        f" (FALLBACK: primary {meta.primary_model} was unavailable)"
+        if used != [meta.primary_model]
+        else ""
     )
     typer.echo(f"  model: {', '.join(used)}{fallback}")
     typer.echo(

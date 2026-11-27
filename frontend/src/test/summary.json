@@ -186,7 +186,8 @@
     "rationale": "Asset quality stayed pristine."
   },
   "meta": {
-    "model": "gemini-3.8-flash",
+    "model": "gemini-3.5-flash-lite",
+    "primary_model": "gemini-3.8-flash",
     "models_used": [
       "gemini-3.5-flash-lite"
     ],

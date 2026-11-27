@@ -184,6 +184,31 @@ async def test_a_company_queued_while_running_runs_once_more(
     assert runs == [company.id, company.id]
 
 
+async def test_a_crashing_job_is_reported_and_the_worker_takes_the_next(
+    settings: Settings, repo: Repository
+) -> None:
+    bus = EventBus()
+    events = bus.subscribe("test")
+    worker = make_worker(settings, repo, FakeExchangeClient(Exchange.NSE), Clock(utcnow()), bus=bus)
+    runs: list[int] = []
+
+    async def process(company_id: int) -> None:
+        runs.append(company_id)
+        if company_id == 1:
+            raise RuntimeError("bug in a stage")
+
+    worker.process = process  # type: ignore[method-assign]
+    await worker.start()
+    worker.enqueue(1)
+    worker.enqueue(2)
+    await worker.drain()
+    await worker.stop()
+
+    assert sorted(runs) == [1, 2]
+    [error] = of_type(events.pending(), EventType.PIPELINE_ERROR)
+    assert error.stage == "worker" and "bug in a stage" in error.error
+
+
 def test_backoff_doubles_and_is_capped(settings: Settings, repo: Repository) -> None:
     clock = Clock(utcnow())
     worker = make_worker(settings, repo, FakeExchangeClient(Exchange.NSE), clock)

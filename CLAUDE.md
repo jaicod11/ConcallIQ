@@ -43,15 +43,15 @@ uv run pytest -m live                 # live-network tests (opt-in)
 uv run ruff check .                   # lint
 uv run python -m concalliq --help     # CLI
 docker compose up --build                                         # everything in a container on :8000
-make setup | make run | make dev | make test | make lint          # plain-Python shortcuts (Makefile)
+make setup | make run | make dev | make test | make coverage | make lint | make samples   # Makefile
 uv run python -m concalliq run                                    # THE command: API + WebSocket + pipeline
 uv run python -m concalliq watch                                  # pipeline only, no web server
 uv run python examples/ws_client.py [--company INFY]              # follow new summaries live
 cd frontend && npm install && npm run dev                         # UI dev server :5173 (proxies /api, /ws)
 cd frontend && npm test && npm run lint && npm run build          # Vitest, ESLint, -> frontend/dist
 uv run python -m concalliq backfill --company INFY --quarters 4 | --all --days 120
-uv run python -m concalliq extract <filing_id|path.pdf> [--pending] [--again]   # temporary
-uv run python -m concalliq summarize <ids...> | --pending [--again] [--reverify]  # temporary
+uv run python -m concalliq extract <filing_id|path.pdf> [--pending] [--again]   # maintenance
+uv run python -m concalliq summarize <ids...> | --pending [--again] [--reverify] [--plan]  # maintenance
 ```
 **Never call the real Gemini API during development or tests**, only when the user explicitly
 asks for the real run: we are on the free tier for good (Finosauras provides no key), 20
@@ -161,7 +161,11 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   - a key term (`GROUNDING_KEY_TERMS`, synonyms with "|") used in the paraphrase but not in its
     quotes -> **flag**; a metric/segment name whose content words its quotes don't contain ->
     flag (key-term words are left to the term check); speaker mismatch / fuzzy match -> flag;
-  - TL;DR must cite kept items, its numbers in them.
+  - a fact (key_metrics, guidance, management_commentary) whose quotes are ALL in analyst /
+    journalist turns (role from the speaker parsing) -> **drop** ("only said by a questioner"):
+    HDFC's "margins 3.32" was Kunal Shah's question. Unlocated (fuzzy) quotes don't count.
+  - TL;DR must cite kept items, its numbers in what they state as fact (own words + quotes not
+    by a questioner; for Q&A only the answer, never the question).
   Flags are written onto the item (`flags`), shown with ⚠ + reason in the Markdown. Number
   parsing: "Rs.60,900" is 60900; "INR1,61,000" / "USD455" (code glued on, Sun Pharma) are 161000
   / 455; "September'26" counts as 2026; "5G" is a name, not 5. Never let
@@ -197,8 +201,8 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   3.8-flash, else 3.6-flash; 3.6-flash -> 3.8-flash only; never a model as weak as the original
   (a model outside the chain -> primary only). An upgrade that lands on 3.6-flash is good
   enough for today: its upgrade to 3.8-flash is re-queued for the **next quota reset** (not
-  after 60 min). 3.6-flash summaries are still `fallback` in the API/UI. At `watch` startup,
-  summaries whose `model` isn't the configured primary are queued too.
+  after 60 min). 3.6-flash summaries are still `fallback` in the API/UI. At `watch` startup
+  (if AUTO_UPGRADE_ON_STARTUP), summaries any other model wrote (part of) are queued too.
 - **Daily request budget** (`summarize/budget.py` `CallBudget`, table `llm_usage`): every
   request sent to a model (ok or failed, retries included) is counted per model and *quota day*
   (US Pacific date, `timeutils.quota_day`; resets at midnight PT = 13:30 IST winter / 12:30
@@ -273,20 +277,34 @@ of `data/` (`DATA_DIR=...`): the pipeline then runs without any LLM call. `summa
   `meta.models_used` (else `meta.model`) isn't the *configured* GEMINI_MODEL; exposed as
   `fallback` (+ `primary_model`) on summaries and list items and `latest_fallback` on companies.
   A manual GEMINI_MODEL override counts too (the six lite summaries of 26 Nov).
+- **Provenance is truthful (27 Nov):** `meta.model` = the model that WROTE the summary (answered
+  its last call), `meta.primary_model` = GEMINI_MODEL then, `meta.models_used` = every model that
+  answered; the `summaries.model` column stores the writer. Older stored meta (no
+  `primary_model`) is read by `SummaryMeta._read_older_meta` (old `model` was the primary).
+  Never relabel a stored model to steer the upgrade logic. `list_summaries_not_written_by`
+  checks every model used. `AUTO_UPGRADE_ON_STARTUP` (default true): startup queues upgrades
+  for summaries another model wrote; false keeps them (the six gemini-3.6-flash samples: queue
+  cleared by deleting the `summary_upgrades` rows; the user's .env needs
+  AUTO_UPGRADE_ON_STARTUP=false or the next `run` re-queues them).
 - **Docker** (Phase 7a): multi-stage `Dockerfile` (node:26-slim builds the UI; python:3.12-slim
   + tesseract-ocr; `uv sync --frozen` from uv.lock with uv 0.11.19 mounted only at build time,
   cache mount: no uv or cache in the image; non-root uid 1000; ~1 GB, of which PyMuPDF 2.x
   with its onnxruntime/numpy is ~250 MB). `docker-compose.yml`: one service, env from .env
   (`CONCALLIQ_ENV_FILE` to pick another), `environment` pins the container layout
   (API_HOST=0.0.0.0, DATA_DIR=/app/data, ...) over .env, ./data mounted (`CONCALLIQ_DATA` to
-  pick another), port 8000 (`CONCALLIQ_PORT`), healthcheck on /api/health, `init: true`,
+  pick another), port 8000 (`CONCALLIQ_PORT`) published on the host's **127.0.0.1** only (no
+  auth; `CONCALLIQ_BIND=0.0.0.0` opens it), healthcheck on /api/health, `init: true`,
   stop_grace_period 40s, restart unless-stopped. Outside Docker API_HOST stays 127.0.0.1.
+  `examples/` is in the image (`docker compose exec concalliq python examples/ws_client.py`).
   **Never test Docker with the real key:** ./data is mounted, so the queued summary upgrades
   would start. Test with `CONCALLIQ_ENV_FILE=<a copy of .env.example> CONCALLIQ_DATA=<a copy
   of data/> docker compose up --build`. Verified on Apple Silicon (linux/arm64) 2026-11-27.
 - **Makefile:** `setup` (uv sync + npm install), `run` (builds frontend/dist only if missing,
   so it works from a fresh clone), `build`, `dev` (backend with an empty GEMINI_API_KEY + Vite;
-  `make -j2`), `test` (pytest + vitest), `lint`.
+  `make -j2`), `test` (pytest + vitest), `coverage` (pytest --cov + `npm run test:coverage`,
+  @vitest/coverage-v8), `lint`, `samples` (`scripts/make_samples.py`: samples/<SYMBOL>/ +
+  generated samples/README.md from the DB; refuses unless every latest summary is by a full
+  Flash model, never lite; tested in tests/test_make_samples.py).
 - **Secrets:** .env is gitignored; checked 2026-11-27 that the key (53 chars, not the old
   `AIza...` form, so check by exact value, never print it) appears in no file but .env, not in
   git history, not in the Docker image.

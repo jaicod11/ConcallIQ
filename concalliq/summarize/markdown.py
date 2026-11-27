@@ -159,9 +159,9 @@ def _models(summary: ConcallSummary) -> str:
     """The model(s) that wrote the summary; a fallback model is called out, not hidden."""
     meta = summary.meta
     used = meta.models_used or [meta.model]
-    if used == [meta.model]:
-        return meta.model
-    return f"{', '.join(used)}: fallback because {meta.model} was unavailable"
+    if used == [meta.primary_model]:
+        return meta.primary_model
+    return f"{', '.join(used)}: fallback because {meta.primary_model} was unavailable"
 
 
 # Short units and the words speakers use for them.

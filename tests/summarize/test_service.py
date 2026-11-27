@@ -285,8 +285,9 @@ async def test_fallback_model_is_recorded_in_meta_markdown_and_status_reason(
     ).run()
 
     [summary] = report.summarized
-    assert summary.meta.model == PRIMARY  # what was configured
-    assert summary.meta.models_used == [LITE]  # what actually answered
+    assert summary.meta.model == LITE  # what wrote it
+    assert summary.meta.primary_model == PRIMARY  # what was configured
+    assert summary.meta.models_used == [LITE]  # every model that answered
     assert [(c.step, c.model) for c in summary.meta.calls][-1] == ("reduce", LITE)
     assert {c.model for c in summary.meta.calls} == {LITE}
     markdown = await repo.get_summary_markdown(filing.id)

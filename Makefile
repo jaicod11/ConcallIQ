@@ -2,7 +2,7 @@
 # With Docker instead: docker compose up --build
 
 .DEFAULT_GOAL := help
-.PHONY: help setup run dev dev-backend dev-frontend test lint build
+.PHONY: help setup run dev dev-backend dev-frontend test coverage lint build samples
 
 FRONTEND_DIST := frontend/dist/index.html
 
@@ -35,6 +35,13 @@ test: ## Python tests (pytest) and UI tests (vitest)
 	uv run pytest
 	cd frontend && (test -d node_modules || npm ci) && npm test
 
+coverage: ## both test suites with coverage reports
+	uv run pytest --cov --cov-report=term-missing
+	cd frontend && (test -d node_modules || npm ci) && npm run test:coverage
+
 lint: ## ruff and eslint
 	uv run ruff check .
 	cd frontend && npm run lint
+
+samples: ## copy the latest summaries (full Flash models only) into samples/; no LLM call
+	uv run python scripts/make_samples.py

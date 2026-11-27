@@ -170,6 +170,26 @@ def test_backfill_is_accepted_and_runs_in_the_background(client: TestClient) -> 
     assert status["status"] == "done" and status["new"] == 0
 
 
+def test_a_failing_backfill_job_reports_the_error_and_the_server_stays_up(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def exchange_down(*args: object) -> None:
+        raise RuntimeError("NSE unreachable")
+
+    monkeypatch.setattr(client.app.state.pipeline, "backfill", exchange_down)
+    job = client.post("/api/backfill", json={"company": "INFY", "days": 5}).json()
+    for _ in range(50):
+        status = client.get(f"/api/backfill/{job['job_id']}").json()
+        if status["status"] != "running":
+            break
+        time.sleep(0.05)
+
+    assert status["status"] == "failed"
+    assert status["errors"] == ["RuntimeError('NSE unreachable')"]
+    assert status["finished_at"] is not None
+    assert client.get("/api/health").status_code == 200
+
+
 @pytest.mark.parametrize(
     ("body", "status", "code"),
     [

@@ -28,7 +28,7 @@ export function CompanyList({ companies, selectedId, newIds, onSelect }: Props) 
                   <span className={styles.newDot} title="New summary" aria-label="new summary" />
                 )}
                 {company.latest_fallback && (
-                  <span className={styles.fallback} title="Written by a fallback model; it will be redone with the primary model">
+                  <span className={styles.fallback} title="Written by a fallback model, not the configured primary model">
                     fallback
                   </span>
                 )}

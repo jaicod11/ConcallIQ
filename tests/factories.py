@@ -208,6 +208,7 @@ def make_summary(filing_id: int = 1, **overrides: object) -> ConcallSummary:
         "tone": Tone(label="positive", score=0.4, rationale="Growth and margins improved."),
         "meta": SummaryMeta(
             model="fake-model",
+            primary_model="fake-model",
             prompt_version="v1",
             chunk_count=2,
             llm_calls=3,

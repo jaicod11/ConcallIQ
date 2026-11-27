@@ -136,6 +136,10 @@ class _CallStats:
         """Models that answered, in order of first use (a fallback shows up here)."""
         return list(dict.fromkeys(record.model for record in self.records))
 
+    def writer(self) -> str | None:
+        """The model that answered the last call (the reduce): the one that wrote the summary."""
+        return self.records[-1].model if self.records else None
+
 
 class SummarizeService:
     def __init__(
@@ -433,7 +437,8 @@ class SummarizeService:
             tone=merged.tone,
             sources=sources,
             meta=SummaryMeta(
-                model=self._llm.model,
+                model=stats.writer() or self._llm.model,
+                primary_model=self._llm.model,
                 prompt_version=PROMPT_VERSION,
                 chunk_count=len(chunks),
                 llm_calls=stats.calls,
@@ -647,13 +652,13 @@ class SummarizeService:
     ) -> None:
         """A summary (partly) by a fallback model is queued to be redone with the primary;
         one written by the primary alone ends any queued upgrade."""
-        fallbacks = [name for name in meta.models_used if name != meta.model]
+        fallbacks = [name for name in meta.models_used if name != meta.primary_model]
         if not fallbacks:
             await self._repo.clear_summary_upgrade(filing.id)
             return
         why = next((c.fallback_reason for c in meta.calls if c.fallback_reason), "")
-        if not why and meta.model not in meta.models_used:
-            why = f"{meta.model} had no daily budget left"
+        if not why and meta.primary_model not in meta.models_used:
+            why = f"{meta.primary_model} had no daily budget left"
         if upgrade:
             # An upgrade that got a better model but not the primary (lite -> 3.6-flash while
             # 3.8-flash was out): good enough for today, so the last step up waits for the next
@@ -792,10 +797,12 @@ def _summarized_reason(filing: Filing, meta: SummaryMeta) -> str | None:
     summary, or an old note of ours ("summary postponed", "summarised with fallback ...") must
     not outlive what it described. Otherwise a note like "promoted to canonical: ..." stays.
     """
-    fallbacks = [name for name in meta.models_used if name != meta.model]
+    fallbacks = [name for name in meta.models_used if name != meta.primary_model]
     if fallbacks:
         names = ", ".join(fallbacks)
-        return f"{_SUMMARISED_NOTE} with fallback model {names} ({meta.model} was unavailable)"
+        return (
+            f"{_SUMMARISED_NOTE} with fallback model {names} ({meta.primary_model} was unavailable)"
+        )
     if (filing.status_reason or "").startswith((POSTPONED_NOTE, BUDGET_NOTE, _SUMMARISED_NOTE)):
         return f"{_SUMMARISED_NOTE} by {meta.model}"
     return None

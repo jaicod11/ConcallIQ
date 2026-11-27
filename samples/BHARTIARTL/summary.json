@@ -662,7 +662,8 @@
     "rationale": "Bharti Airtel delivered strong financial performance across India and Africa with sequential revenue growth, robust EBITDAaL margins, and record postpaid subscriber additions despite entry-level device cost pressures."
   },
   "meta": {
-    "model": "gemini-3.8-flash",
+    "model": "gemini-3.6-flash",
+    "primary_model": "gemini-3.8-flash",
     "prompt_version": "v3",
     "chunk_count": 2,
     "llm_calls": 3,

@@ -27,22 +27,6 @@
       "flags": []
     },
     {
-      "text": "Net interest margins were 3.32% in Q2 FY27, and management expects margin trajectory to turn upward starting next quarter.",
-      "based_on": [
-        "km11",
-        "g1"
-      ],
-      "flags": []
-    },
-    {
-      "text": "Management targets Liquidity Coverage Ratio in the range of 110% to 120%, with current LCR standing at 113%.",
-      "based_on": [
-        "g2",
-        "km14"
-      ],
-      "flags": []
-    },
-    {
       "text": "MSME and mid-market loan growth reached 23.5% year-on-year in September 2026, while business banking grew 28%.",
       "based_on": [
         "seg2",
@@ -293,21 +277,6 @@
       "flags": []
     },
     {
-      "id": "km11",
-      "metric": "margins",
-      "value": "3.32",
-      "context": "",
-      "period": "Q2 FY27",
-      "unit": "%",
-      "evidence": [
-        {
-          "quote": "So, firstly, with respect to margins, again, margins are down to 3.32.",
-          "speaker": "Kunal Shah"
-        }
-      ],
-      "flags": []
-    },
-    {
       "id": "km12",
       "metric": "cost of funds",
       "value": "4.4%",
@@ -336,23 +305,6 @@
         }
       ],
       "flags": []
-    },
-    {
-      "id": "km14",
-      "metric": "LCR",
-      "value": "113%",
-      "context": "",
-      "period": "Q2 FY27",
-      "unit": "%",
-      "evidence": [
-        {
-          "quote": "So, at this level, now we're at 113%.",
-          "speaker": "Ankit Bihani"
-        }
-      ],
-      "flags": [
-        "term(s) LCR not in its evidence"
-      ]
     }
   ],
   "notable_qa": [
@@ -535,7 +487,8 @@
     "rationale": "HDFC Bank reported steady AUM and deposit growth alongside strong asset quality, with management guiding for an upward trajectory in net interest margins starting next quarter."
   },
   "meta": {
-    "model": "gemini-3.8-flash",
+    "model": "gemini-3.6-flash",
+    "primary_model": "gemini-3.8-flash",
     "prompt_version": "v3",
     "chunk_count": 1,
     "llm_calls": 2,
@@ -543,10 +496,20 @@
     "generated_at": "2026-11-27T11:10:47.101921Z",
     "transcript_sha256": "133353a7652dab2e5cf4064125992721fd8d9b7f1dbea3c8501eee30a8821cf7",
     "verification": {
-      "kept": 33,
-      "dropped": 3,
-      "flagged": 8,
+      "kept": 29,
+      "dropped": 7,
+      "flagged": 7,
       "dropped_items": [
+        {
+          "section": "key_metrics",
+          "item": "margins",
+          "reason": "only said by a questioner (Kunal Shah), not by the company"
+        },
+        {
+          "section": "key_metrics",
+          "item": "LCR",
+          "reason": "only said by a questioner (Ankit Bihani), not by the company"
+        },
         {
           "section": "notable_qa",
           "item": "How are FCNR funds deployed, and what is the expected margin trajectory in Q3 considering FCNR costs and rate changes?",
@@ -561,6 +524,16 @@
           "section": "notable_qa",
           "item": "Will current LCR levels constrain loan growth, what is the impact of draft insurance norms, and how is the bank handling",
           "reason": "number(s) 50 not in its evidence quotes (only elsewhere in the call)"
+        },
+        {
+          "section": "tldr",
+          "item": "Net interest margins were 3.32% in Q2 FY27, and management expects margin trajectory to turn upward starting next quarter.",
+          "reason": "TL;DR number(s) 3.32 not in the items it cites"
+        },
+        {
+          "section": "tldr",
+          "item": "Management targets Liquidity Coverage Ratio in the range of 110% to 120%, with current LCR standing at 113%.",
+          "reason": "TL;DR number(s) 113 not in the items it cites"
         }
       ],
       "flagged_items": [
@@ -572,11 +545,6 @@
         {
           "section": "guidance",
           "item": "Management aims to operate the Liquidity Coverage Ratio in the range of 110% to 120%, targeting around 115%.",
-          "reason": "term(s) LCR not in its evidence"
-        },
-        {
-          "section": "key_metrics",
-          "item": "LCR",
           "reason": "term(s) LCR not in its evidence"
         },
         {

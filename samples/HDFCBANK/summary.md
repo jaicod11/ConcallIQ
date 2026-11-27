@@ -6,8 +6,6 @@
 
 - In Q2 FY27, HDFC Bank reported 18.8% year-on-year deposit growth, total AUM growth of 15.3%, and quarterly PAT of 19.5 billion.
 - Asset quality remained stable with GNPA at 1.11% and credit costs at 44 basis points, translating to an ROA of 1.8%.
-- Net interest margins were 3.32% in Q2 FY27, and management expects margin trajectory to turn upward starting next quarter.
-- Management targets Liquidity Coverage Ratio in the range of 110% to 120%, with current LCR standing at 113%.
 - MSME and mid-market loan growth reached 23.5% year-on-year in September 2026, while business banking grew 28%.
 
 ## Management commentary
@@ -47,10 +45,8 @@
 | Credit costs | 44 basis points | Q2 FY27 | — |
 | ROA | 1.8% | Q2 FY27 | — |
 | quarterly PAT | 19.5 billion | Q2 FY27 | — |
-| margins | 3.32% | Q2 FY27 | — |
 | cost of funds | 4.4% | Q2 FY27 | — |
 | PSL achievement | 50% | — | — |
-| LCR ⚠ | 113% | Q2 FY27 | — |
 
 <details><summary>Evidence</summary>
 
@@ -74,14 +70,10 @@
   > "The bank's well-balanced performance translated to ROA of 1.8%, which has been the range that we've been there for a very long time, and quarterly PAT of Rs 19.5 billion, which is a growth of 12.7% approximately if you exclude the trading gains." — Sashidhar Jagdishan
 - **quarterly PAT**
   > "The bank's well-balanced performance translated to ROA of 1.8%, which has been the range that we've been there for a very long time, and quarterly PAT of Rs 19.5 billion, which is a growth of 12.7% approximately if you exclude the trading gains." — Sashidhar Jagdishan
-- **margins**
-  > "So, firstly, with respect to margins, again, margins are down to 3.32." — Kunal Shah
 - **cost of funds**
   > "One is, coming on the interest expense side, you'll see that our cost of funds is flat quarter-to-quarter, at about 4.4% last quarter to this quarter." — Srinivasan Vaidyanathan
 - **PSL achievement**
   > "See, our PSL achievement is at aggregate level, about 50% or so." — Srinivasan Vaidyanathan
-- **LCR** ⚠ *(check: term(s) LCR not in its evidence)*
-  > "So, at this level, now we're at 113%." — Ankit Bihani
 
 </details>
 
@@ -156,4 +148,4 @@
 
 ---
 
-*AI-generated summary (gemini-3.6-flash: fallback because gemini-3.8-flash was unavailable, prompt v3; 1 chunks, 2 LLM calls). Every item is backed by a verbatim quote that a program checked against the transcript; items that could not be verified were removed (33 kept, 3 dropped, 8 flagged; ⚠ marks an item only partly backed by its quote). Check important figures against the source filing.*
+*AI-generated summary (gemini-3.6-flash: fallback because gemini-3.8-flash was unavailable, prompt v3; 1 chunks, 2 LLM calls). Every item is backed by a verbatim quote that a program checked against the transcript; items that could not be verified were removed (29 kept, 7 dropped, 7 flagged; ⚠ marks an item only partly backed by its quote). Check important figures against the source filing.*

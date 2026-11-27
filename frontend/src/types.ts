@@ -84,8 +84,9 @@ export interface Verification {
 }
 
 export interface SummaryMeta {
-  model: string; // the configured primary model
-  models_used: string[]; // the models that actually answered
+  model: string; // the model that wrote it (answered its last step)
+  primary_model: string; // the configured primary model when it was written
+  models_used: string[]; // every model that answered
   prompt_version: string;
   chunk_count: number;
   llm_calls: number;

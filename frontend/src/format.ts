@@ -28,7 +28,8 @@ export function formatTime(value: string | null): string {
 export const STATUS_LABEL: Record<FilingStatus, string> = {
   DISCOVERED: "detected",
   DOWNLOADED: "downloaded",
-  EXTRACTED: "extracted, summarising",
+  // Not "summarising": it may be queued, postponed (daily budget) or waiting for a Gemini key.
+  EXTRACTED: "extracted, waiting for its summary",
   SUMMARIZED: "summary ready",
   FAILED: "failed",
   SKIPPED: "skipped",

@@ -2,6 +2,7 @@
 LLM, an in-memory DB. Each test drives poll cycles by hand instead of waiting on timers."""
 
 import asyncio
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ from tests.pipeline.helpers import (
     transcript_bytes,
 )
 from tests.summarize.gemini_stub import (
+    FLASH,
     LITE,
     PRIMARY,
     Clock,
@@ -270,6 +272,32 @@ async def test_startup_queues_upgrades_for_summaries_by_another_model(
     assert "another model than the primary" in upgrade.reason
 
 
+async def test_a_fallback_summary_is_queued_at_startup_unless_auto_upgrade_is_off(
+    settings: Settings, repo: Repository, company: Company
+) -> None:
+    """The six samples of 27 Nov: written by gemini-3.6-flash with gemini-3.8-flash configured.
+    AUTO_UPGRADE_ON_STARTUP=false keeps them as they are once their queue is cleared."""
+    assert company.id is not None
+    filing = await repo.add_filing(make_discovered_filing(company.id))
+    assert filing is not None
+    summary = make_summary(filing.id)
+    meta = summary.meta.model_copy(
+        update={"model": FLASH, "primary_model": PRIMARY, "models_used": [FLASH]}
+    )
+    await repo.save_summary(summary.model_copy(update={"meta": meta}), "md")
+
+    kept = settings.model_copy(update={"auto_upgrade_on_startup": False})
+    pipeline = make_pipeline(kept, repo, company, NoKeyLLMClient(PRIMARY), clock=clock())
+    await pipeline.start()
+    await pipeline.stop()
+    assert await repo.get_summary_upgrade(filing.id) is None
+
+    pipeline = make_pipeline(settings, repo, company, NoKeyLLMClient(PRIMARY), clock=clock())
+    await pipeline.start()  # the default: queued, to be redone with the primary
+    await pipeline.stop()
+    assert await repo.get_summary_upgrade(filing.id) is not None
+
+
 @respx.mock
 async def test_run_stops_promptly_when_asked(
     settings: Settings, repo: Repository, company: Company
@@ -283,3 +311,36 @@ async def test_run_stops_promptly_when_asked(
     await asyncio.sleep(0.05)  # first poll done, now waiting an hour for the next one
     stop.set()
     await asyncio.wait_for(task, timeout=2)  # woke up and shut down at once
+
+
+@respx.mock
+async def test_an_empty_database_backfills_the_latest_results_season_first(
+    settings: Settings, repo: Repository, company: Company
+) -> None:
+    """BACKFILL_ON_EMPTY_DB: a fresh install shows the latest season's calls, not just the
+    last 3 days. The fake exchanges ignore dates, so check what was asked for."""
+    FakeExchanges(respx.mock)
+    first_start = settings.model_copy(
+        update={"backfill_on_empty_db": True, "poll_interval_seconds": 3600}
+    )
+    pipeline = make_pipeline(
+        first_start,
+        repo,
+        company,
+        FakeLLMClient(grounded_answer),
+        clock=clock(),
+        today=date(2026, 11, 26),
+    )
+    stop = asyncio.Event()
+
+    task = asyncio.create_task(pipeline.run(stop))
+    await asyncio.sleep(0.05)
+    stop.set()
+    await asyncio.wait_for(task, timeout=2)
+
+    nse_from = [
+        call.request.url.params["from_date"]
+        for call in respx.mock.calls
+        if call.request.url.host == "www.nseindia.in"
+    ]
+    assert nse_from == ["01-10-2026", "23-11-2026"]  # the season, then the usual window

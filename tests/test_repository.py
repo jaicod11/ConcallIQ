@@ -703,3 +703,21 @@ async def test_lost_filing_without_copies_is_simply_lost(
     filing_id = await _filing_id(repo, company)
     skipped = await repo.transition(filing_id, FilingStatus.SKIPPED, reason="not a transcript")
     assert skipped.status is FilingStatus.SKIPPED
+
+
+async def test_summaries_not_written_by_a_model_look_at_every_model_used(
+    repo: Repository, company: Company
+) -> None:
+    """A summary another model wrote even part of (map by the primary, reduce by a fallback)
+    is a candidate for an upgrade; one the primary wrote alone is not."""
+    ids = []
+    for tag, used in [("a", ["primary"]), ("b", ["primary", "flash"]), ("c", ["flash"])]:
+        filing_id = await _filing_id(repo, company, tag)
+        summary = make_summary(filing_id)
+        meta = summary.meta.model_copy(
+            update={"model": used[-1], "primary_model": "primary", "models_used": used}
+        )
+        await repo.save_summary(summary.model_copy(update={"meta": meta}), "md")
+        ids.append(filing_id)
+
+    assert sorted(await repo.list_summaries_not_written_by("primary")) == ids[1:]

@@ -513,13 +513,16 @@ class Repository:
             )
 
     async def list_summaries_not_written_by(self, model: str) -> list[int]:
-        """Filing ids of summaries whose configured model was a different one (e.g. made while
-        another model was the primary): candidates for an upgrade to `model`."""
+        """Filing ids of summaries that any other model wrote (part of): a fallback model, or
+        one configured as the primary back then. Candidates for an upgrade to `model`."""
         async with self._sessionmaker() as session:
-            rows = await session.scalars(
-                select(SummaryRow.filing_id).where(SummaryRow.model != model)
-            )
-            return list(rows)
+            rows = await session.scalars(select(SummaryRow))
+            result = []
+            for row in rows:
+                meta = ConcallSummary.model_validate(row.data).meta
+                if any(used != model for used in meta.models_used or [meta.model]):
+                    result.append(row.filing_id)
+            return result
 
     # ------------------------------------------------------------------ summary upgrades
 

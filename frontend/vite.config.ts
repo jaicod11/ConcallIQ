@@ -21,6 +21,13 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       setupFiles: ["./src/test/setup.ts"],
+      // `npm run test:coverage`: the app's code only (not the tests or the entry point).
+      coverage: {
+        provider: "v8",
+        include: ["src/**/*.{ts,tsx}"],
+        exclude: ["src/test/**", "src/**/*.test.{ts,tsx}", "src/main.tsx", "src/**/*.d.ts"],
+        reporter: ["text"],
+      },
     },
   };
 });

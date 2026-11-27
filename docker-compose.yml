@@ -18,8 +18,10 @@ services:
       DATA_DIR: /app/data
       WATCHLIST_PATH: /app/config/watchlist.yaml
       FRONTEND_DIST_DIR: /app/frontend/dist
+    # Published on the host's loopback only: the API has no authentication, so it shouldn't be
+    # reachable from the rest of the network. CONCALLIQ_BIND=0.0.0.0 opens it up deliberately.
     ports:
-      - "${CONCALLIQ_PORT:-8000}:8000"
+      - "${CONCALLIQ_BIND:-127.0.0.1}:${CONCALLIQ_PORT:-8000}:8000"
     # The database, downloaded PDFs, transcripts, summaries and the LLM cache survive restarts.
     # CONCALLIQ_DATA picks another folder (e.g. a copy of data/ for testing).
     volumes:

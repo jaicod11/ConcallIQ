@@ -51,6 +51,7 @@ class Pipeline:
         primary_model: str,
         shutdown_timeout_seconds: float = 30.0,
         backfill_on_empty_db: bool = False,
+        auto_upgrade_on_startup: bool = True,
         now: Callable[[], datetime] = utcnow,
         today: Callable[[], date] = ist_today,
     ) -> None:
@@ -62,6 +63,7 @@ class Pipeline:
         self._primary_model = primary_model
         self._shutdown_timeout = shutdown_timeout_seconds
         self._backfill_on_empty = backfill_on_empty_db
+        self._auto_upgrade_on_startup = auto_upgrade_on_startup
         self._now = now
         self._today = today
         self.started_at: datetime | None = None
@@ -69,7 +71,8 @@ class Pipeline:
 
     async def start(self) -> None:
         self.started_at = utcnow()
-        await self._queue_upgrades_to_primary()
+        if self._auto_upgrade_on_startup:
+            await self._queue_upgrades_to_primary()
         await self.worker.start()
         resumed = await self.worker.sweep()
         log.info("pipeline_started", resumed=resumed, primary_model=self._primary_model)
@@ -137,7 +140,8 @@ class Pipeline:
         return poll
 
     async def _queue_upgrades_to_primary(self) -> None:
-        """Summaries written while another model was the primary get redone with this one."""
+        """Summaries any other model wrote (part of) get redone with this one: a fallback's,
+        or one written while another model was the primary (AUTO_UPGRADE_ON_STARTUP)."""
         for filing_id in await self.repo.list_summaries_not_written_by(self._primary_model):
             if await self.repo.get_summary_upgrade(filing_id) is None:
                 await self.repo.schedule_summary_upgrade(
@@ -195,6 +199,7 @@ def build_pipeline(
         primary_model=settings.gemini_model,
         shutdown_timeout_seconds=settings.shutdown_timeout_seconds,
         backfill_on_empty_db=settings.backfill_on_empty_db,
+        auto_upgrade_on_startup=settings.auto_upgrade_on_startup,
         now=now,
         today=today,
     )
